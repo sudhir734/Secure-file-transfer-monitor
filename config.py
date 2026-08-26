@@ -13,7 +13,16 @@ from dotenv import load_dotenv
 
 @dataclass
 class DatabaseConfig:
-    path: str = "./data/monitor.db"
+    db_type: str = "sqlite"  # "sqlite" or "postgres"
+    path: str = "./data/monitor.db"  # for sqlite
+    host: str = "localhost"
+    port: int = 5432
+    name: str = "sftm_db"
+    user: str = "postgres"
+    password: str = ""
+    url: Optional[str] = None
+    sslmode: str = "prefer"
+    pool_size: int = 10
 
 
 @dataclass
@@ -97,7 +106,18 @@ class Config:
         config = cls()
 
         # Database
-        config.database.path = os.getenv("DB_PATH", config.database.path)
+        config.database.db_type = os.getenv("DATABASE_TYPE", os.getenv("DB_TYPE", config.database.db_type)).lower()
+        config.database.path = os.getenv("DATABASE_PATH", os.getenv("DB_PATH", config.database.path))
+        config.database.url = os.getenv("DATABASE_URL", os.getenv("POSTGRES_URL", config.database.url))
+        config.database.host = os.getenv("POSTGRES_HOST", os.getenv("DB_HOST", config.database.host))
+        if os.getenv("POSTGRES_PORT") or os.getenv("DB_PORT"):
+            config.database.port = int(os.getenv("POSTGRES_PORT") or os.getenv("DB_PORT", "5432"))
+        config.database.name = os.getenv("POSTGRES_DB", os.getenv("DB_NAME", config.database.name))
+        config.database.user = os.getenv("POSTGRES_USER", os.getenv("DB_USER", config.database.user))
+        config.database.password = os.getenv("POSTGRES_PASSWORD", os.getenv("DB_PASSWORD", config.database.password))
+        config.database.sslmode = os.getenv("POSTGRES_SSLMODE", os.getenv("DB_SSLMODE", config.database.sslmode))
+        if os.getenv("DATABASE_POOL_SIZE"):
+            config.database.pool_size = int(os.getenv("DATABASE_POOL_SIZE", "10"))
 
         # Logging
         config.log.level = os.getenv("LOG_LEVEL", config.log.level)

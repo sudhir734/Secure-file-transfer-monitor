@@ -344,13 +344,19 @@ Examples:
     parser.add_argument(
         "command",
         nargs="?",
-        choices=["start", "dashboard", "status", "alerts", "audit", "integrity", "config", "report", "purple", "incidents", "incident", "mitre"],
+        choices=["start", "dashboard", "status", "alerts", "audit", "integrity", "config", "report", "purple", "incidents", "incident", "mitre", "api"],
         help="Command to run",
     )
     parser.add_argument(
         "extra_arg",
         nargs="?",
         help="Additional argument (e.g. incident ID or file path)",
+    )
+    parser.add_argument(
+        "--port", "-p",
+        type=int,
+        default=8080,
+        help="Port for REST API server",
     )
     parser.add_argument(
         "--config", "-c",
@@ -482,6 +488,11 @@ def main() -> None:
         from purple_team.runner import PurpleRunner
         runner = PurpleRunner(config, app.db, app.logger, app.event_bus)
         runner.run_all(verbose=True)
+    elif command == "api":
+        from api.server import SftmApiServer
+        port = int(getattr(args, "port", 8080) or 8080)
+        server = SftmApiServer(config, app.db, port=port)
+        server.start(blocking=True)
 
 
 if __name__ == "__main__":

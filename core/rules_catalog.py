@@ -195,6 +195,50 @@ def get_default_rules(restricted_paths: Optional[List[str]] = None) -> List[Dete
         message_template="Encryption audit violation on {protocol} connection from {group_value}: {error}",
     )
 
+    # 8. Data Loss Prevention (DLP) Sensitive Secrets Rule
+    def cond_dlp(event: SecurityEvent, window: List[SecurityEvent]) -> bool:
+        if event.metadata.get("has_sensitive_content") or event.metadata.get("dlp_findings"):
+            return True
+        return False
+
+    rule_dlp = DetectionRule(
+        rule_id="SFTM-DLP-001",
+        name="Sensitive Data & Secrets Exposure Violation",
+        description="Plaintext exposure of PCI credit cards, PII, AWS API keys, or private cryptographic keys.",
+        severity=AlertSeverity.CRITICAL,
+        category=AlertCategory.SECURITY_VIOLATION,
+        condition=cond_dlp,
+        threshold=1,
+        time_window_seconds=60,
+        group_by="username",
+        mitre_tactic="Exfiltration",
+        mitre_technique="T1048.003",
+        response_action="ALERT",
+        message_template="DLP violation: sensitive secrets exposed in {filename} by {group_value}",
+    )
+
+    # 9. UEBA Statistical Anomaly Rule
+    def cond_ueba(event: SecurityEvent, window: List[SecurityEvent]) -> bool:
+        if event.metadata.get("ueba_anomaly") or (event.metadata.get("z_score") and event.metadata.get("z_score") >= 3.0):
+            return True
+        return False
+
+    rule_ueba = DetectionRule(
+        rule_id="SFTM-UEBA-001",
+        name="Statistical Volumetric Behavioral Anomaly",
+        description="Machine learning statistical baseline deviation exceeding 3 standard deviations (Z-score >= 3.0).",
+        severity=AlertSeverity.HIGH,
+        category=AlertCategory.TRANSFER_ANOMALY,
+        condition=cond_ueba,
+        threshold=1,
+        time_window_seconds=60,
+        group_by="username",
+        mitre_tactic="Exfiltration",
+        mitre_technique="T1048.003",
+        response_action="ALERT",
+        message_template="UEBA Anomaly: user {group_value} deviated significantly from baseline (Z-Score: {z_score})",
+    )
+
     return [
         rule_exfil,
         rule_path,
@@ -203,4 +247,6 @@ def get_default_rules(restricted_paths: Optional[List[str]] = None) -> List[Dete
         rule_time,
         rule_intel,
         rule_enc,
+        rule_dlp,
+        rule_ueba,
     ]
