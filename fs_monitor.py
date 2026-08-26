@@ -91,7 +91,13 @@ class FileSystemMonitor(FileSystemEventHandler):
         """Process a file system event."""
         src_path = event.src_path
         filename = os.path.basename(src_path)
-        
+
+        # Ignore internal log, database, git, and python cache files
+        norm_path = src_path.replace("\\", "/").lower()
+        ignore_patterns = ["/logs/", "logs/", "/data/", "data/", "/.git/", ".git/", "__pycache__", ".log", ".db", ".sqlite"]
+        if any(pat in norm_path for pat in ignore_patterns):
+            return
+
         # Identify user and process
         username = self._get_current_user()
         process_name = self._get_process_for_file(src_path)

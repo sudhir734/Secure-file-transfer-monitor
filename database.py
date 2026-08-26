@@ -149,6 +149,60 @@ class Database:
             finally:
                 conn.close()
 
+    def _migrate_columns(self, conn) -> None:
+        """Automatically add any missing columns to existing SQLite tables."""
+        table_definitions = {
+            "transfers": {
+                "process_name": "TEXT",
+                "session_id": "TEXT",
+                "encryption_status": "TEXT",
+                "hash_before": "TEXT",
+                "hash_after": "TEXT",
+                "filepath": "TEXT",
+            },
+            "alerts": {
+                "destination_ip": "TEXT",
+                "rule_name": "TEXT",
+                "details_json": "TEXT",
+                "protocol": "TEXT",
+                "username": "TEXT",
+                "filename": "TEXT",
+                "source_ip": "TEXT",
+            },
+            "security_events": {
+                "process_pid": "INTEGER",
+                "process_path": "TEXT",
+                "source_port": "INTEGER",
+                "destination_port": "INTEGER",
+                "risk_score": "INTEGER DEFAULT 0",
+            },
+            "detections": {
+                "response_action": "TEXT DEFAULT 'ALERT'",
+                "evidence_json": "TEXT",
+                "metadata_json": "TEXT",
+            },
+            "purple_exercises": {
+                "mitre_mapped": "INTEGER DEFAULT 0",
+                "evidence_complete": "INTEGER DEFAULT 0",
+                "details_json": "TEXT",
+            },
+            "incidents": {
+                "analyst_notes": "TEXT",
+                "conclusion": "TEXT",
+                "metadata_json": "TEXT",
+            },
+        }
+
+        for table_name, columns in table_definitions.items():
+            try:
+                cursor = conn.execute(f"PRAGMA table_info({table_name})")
+                existing_cols = {row[1] for row in cursor.fetchall()}
+                for col_name, col_type in columns.items():
+                    if existing_cols and col_name not in existing_cols:
+                        conn.execute(f"ALTER TABLE {table_name} ADD COLUMN {col_name} {col_type}")
+            except Exception as e:
+                logging.debug(f"Migration notice for {table_name}: {e}")
+
     def _init_sqlite_db(self) -> None:
         """Initialize SQLite database schema and indexes."""
         Path(self.db_path).parent.mkdir(parents=True, exist_ok=True)
@@ -329,6 +383,7 @@ class Database:
                 CREATE INDEX IF NOT EXISTS idx_incidents_primary_user ON incidents(primary_user);
                 CREATE INDEX IF NOT EXISTS idx_incidents_incident_id ON incidents(incident_id);
             """)
+            self._migrate_columns(conn)
 
     def _init_postgres_db(self) -> None:
         """Initialize PostgreSQL schema and performance indexes."""
