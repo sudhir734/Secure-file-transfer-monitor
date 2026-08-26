@@ -1,7 +1,6 @@
 """
-REST Web API Server for SFTM.
-Provides HTTP REST endpoints for web dashboards, SIEM connectors, and SOAR automation.
-Built with standard library http.server for 100% zero-dependency portability with JSON REST routing.
+REST Web API Server and Interactive SOC Web Dashboard for SFTM.
+Provides zero-dependency HTTP REST API endpoints and a complete Web SOC Dashboard UI.
 """
 
 from datetime import datetime, timezone
@@ -17,8 +16,478 @@ from database import Database
 from purple_team.runner import PurpleRunner
 
 
+def get_dashboard_html() -> str:
+    """Return the responsive Single-Page Application (SPA) HTML for SFTM SOC Web Dashboard."""
+    return """<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SFTM — SOC Operations Dashboard</title>
+    <style>
+        :root {
+            --bg-primary: #0b1120;
+            --bg-secondary: #1e293b;
+            --bg-card: #0f172a;
+            --border: #334155;
+            --text-main: #f8fafc;
+            --text-muted: #94a3b8;
+            --accent-blue: #38bdf8;
+            --accent-purple: #a855f7;
+            --critical: #ef4444;
+            --high: #f97316;
+            --medium: #eab308;
+            --low: #22c55e;
+        }
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+            background: var(--bg-primary);
+            color: var(--text-main);
+            padding: 24px;
+            line-height: 1.5;
+        }
+        header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding-bottom: 20px;
+            border-bottom: 1px solid var(--border);
+            margin-bottom: 24px;
+        }
+        .logo-title {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+        }
+        .logo-badge {
+            background: linear-gradient(135deg, #38bdf8, #818cf8);
+            color: #000;
+            font-weight: 900;
+            padding: 6px 12px;
+            border-radius: 8px;
+            font-size: 14px;
+            letter-spacing: 1px;
+        }
+        h1 { font-size: 24px; font-weight: 700; }
+        .subtitle { color: var(--text-muted); font-size: 13px; }
+        .header-actions { display: flex; gap: 12px; align-items: center; }
+        .status-pill {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            background: rgba(34, 197, 94, 0.15);
+            border: 1px solid rgba(34, 197, 94, 0.4);
+            color: #4ade80;
+            padding: 6px 14px;
+            border-radius: 20px;
+            font-size: 12px;
+            font-weight: 600;
+        }
+        .status-dot {
+            width: 8px;
+            height: 8px;
+            background: #22c55e;
+            border-radius: 50%;
+            animation: pulse 2s infinite;
+        }
+        @keyframes pulse { 0% { opacity: 1; } 50% { opacity: 0.4; } 100% { opacity: 1; } }
+
+        .btn {
+            background: var(--accent-blue);
+            color: #0b1120;
+            border: none;
+            padding: 8px 16px;
+            border-radius: 8px;
+            font-weight: 700;
+            font-size: 13px;
+            cursor: pointer;
+            transition: all 0.2s;
+        }
+        .btn:hover { opacity: 0.9; transform: translateY(-1px); }
+        .btn-purple {
+            background: linear-gradient(135deg, #a855f7, #6366f1);
+            color: #fff;
+        }
+
+        .metrics-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+            gap: 16px;
+            margin-bottom: 24px;
+        }
+        .card {
+            background: var(--bg-card);
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            padding: 18px;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.2);
+        }
+        .card-label { font-size: 12px; color: var(--text-muted); text-transform: uppercase; font-weight: 600; }
+        .card-value { font-size: 28px; font-weight: 800; margin-top: 6px; }
+        .val-critical { color: var(--critical); }
+        .val-high { color: var(--high); }
+        .val-blue { color: var(--accent-blue); }
+        .val-purple { color: var(--accent-purple); }
+
+        .layout-grid {
+            display: grid;
+            grid-template-columns: 2fr 1fr;
+            gap: 24px;
+        }
+        @media (max-width: 1024px) {
+            .layout-grid { grid-template-columns: 1fr; }
+        }
+
+        .section-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 12px;
+        }
+        .section-title { font-size: 16px; font-weight: 700; }
+
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 13px;
+        }
+        th {
+            text-align: left;
+            padding: 10px 12px;
+            background: var(--bg-secondary);
+            color: var(--text-muted);
+            font-weight: 600;
+            border-bottom: 1px solid var(--border);
+        }
+        td {
+            padding: 12px;
+            border-bottom: 1px solid rgba(51, 65, 85, 0.5);
+        }
+        tr:hover { background: rgba(30, 41, 59, 0.5); cursor: pointer; }
+
+        .badge {
+            display: inline-block;
+            padding: 3px 8px;
+            border-radius: 6px;
+            font-size: 11px;
+            font-weight: 700;
+            text-transform: uppercase;
+        }
+        .badge-critical { background: rgba(239, 68, 68, 0.2); color: #f87171; border: 1px solid #ef4444; }
+        .badge-high { background: rgba(249, 115, 22, 0.2); color: #fb923c; border: 1px solid #f97316; }
+        .badge-medium { background: rgba(234, 179, 8, 0.2); color: #facc15; border: 1px solid #eab308; }
+        .badge-tech { background: rgba(56, 189, 248, 0.15); color: #38bdf8; border: 1px solid rgba(56, 189, 248, 0.4); }
+
+        /* Modal */
+        .modal {
+            display: none;
+            position: fixed;
+            top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(0, 0, 0, 0.75);
+            backdrop-filter: blur(4px);
+            z-index: 1000;
+            align-items: center;
+            justify-content: center;
+        }
+        .modal-content {
+            background: var(--bg-card);
+            border: 1px solid var(--border);
+            border-radius: 16px;
+            width: 90%;
+            max-width: 800px;
+            max-height: 85vh;
+            overflow-y: auto;
+            padding: 24px;
+            box-shadow: 0 20px 40px rgba(0,0,0,0.6);
+        }
+        .modal-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            border-bottom: 1px solid var(--border);
+            padding-bottom: 16px;
+            margin-bottom: 16px;
+        }
+        .timeline-item {
+            position: relative;
+            padding-left: 24px;
+            margin-bottom: 14px;
+            border-left: 2px solid var(--accent-blue);
+        }
+        .timeline-time { font-size: 11px; color: var(--text-muted); }
+        .timeline-title { font-weight: 700; font-size: 13px; }
+        .timeline-desc { font-size: 12px; color: #cbd5e1; }
+    </style>
+</head>
+<body>
+
+    <header>
+        <div class="logo-title">
+            <div class="logo-badge">SFTM</div>
+            <div>
+                <h1>SOC Operations Dashboard</h1>
+                <div class="subtitle">Secure File Transfer Threat Detection & Behavioral Investigation Platform</div>
+            </div>
+        </div>
+        <div class="header-actions">
+            <div class="status-pill">
+                <div class="status-dot"></div> LIVE MONITORING
+            </div>
+            <button class="btn btn-purple" onclick="triggerPurpleTeam()">⚡ Run Purple Emulation</button>
+        </div>
+    </header>
+
+    <div class="metrics-grid">
+        <div class="card">
+            <div class="card-label">Active Incidents</div>
+            <div class="card-value val-critical" id="stat-incidents">0</div>
+        </div>
+        <div class="card">
+            <div class="card-label">High / Critical Alerts</div>
+            <div class="card-value val-high" id="stat-alerts">0</div>
+        </div>
+        <div class="card">
+            <div class="card-label">Active Sessions</div>
+            <div class="card-value val-blue" id="stat-sessions">0</div>
+        </div>
+        <div class="card">
+            <div class="card-label">Purple Team Validation</div>
+            <div class="card-value val-purple" id="stat-coverage">100.0%</div>
+        </div>
+    </div>
+
+    <div class="layout-grid">
+        <div>
+            <div class="card" style="margin-bottom: 24px;">
+                <div class="section-header">
+                    <div class="section-title">🚨 Correlated Security Incidents</div>
+                </div>
+                <table>
+                    <thead>
+                        <tr>
+                            <th>Incident ID</th>
+                            <th>Severity</th>
+                            <th>Attributed User</th>
+                            <th>Source IP</th>
+                            <th>Risk Score</th>
+                            <th>Status</th>
+                        </tr>
+                    </thead>
+                    <tbody id="incidents-table-body">
+                        <tr><td colspan="6" style="text-align: center; color: var(--text-muted);">Loading incidents...</td></tr>
+                    </tbody>
+                </table>
+            </div>
+
+            <div class="card">
+                <div class="section-header">
+                    <div class="section-title">📡 Live Detections Feed</div>
+                </div>
+                <table>
+                    <thead>
+                        <tr>
+                            <th>Time</th>
+                            <th>Rule ID</th>
+                            <th>Technique</th>
+                            <th>Message</th>
+                            <th>Severity</th>
+                        </tr>
+                    </thead>
+                    <tbody id="detections-table-body">
+                        <tr><td colspan="5" style="text-align: center; color: var(--text-muted);">Loading detections...</td></tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+
+        <div>
+            <div class="card" style="margin-bottom: 24px;">
+                <div class="section-header">
+                    <div class="section-title">🎯 MITRE ATT&CK Matrix</div>
+                </div>
+                <div id="mitre-coverage-list" style="font-size: 13px; color: var(--text-muted);">
+                    Loading ATT&CK taxonomy...
+                </div>
+            </div>
+
+            <div class="card">
+                <div class="section-header">
+                    <div class="section-title">🟣 Purple Team Validation</div>
+                </div>
+                <div id="purple-results-list" style="font-size: 12px;">
+                    Loading validation suites...
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Modal for Incident Dossier -->
+    <div class="modal" id="incident-modal">
+        <div class="modal-content">
+            <div class="modal-header">
+                <div>
+                    <h2 id="modal-title" style="font-size: 18px;">Incident Dossier</h2>
+                    <div id="modal-id" style="font-size: 12px; color: var(--accent-blue);"></div>
+                </div>
+                <button class="btn" onclick="closeModal()">Close</button>
+            </div>
+            <div id="modal-body"></div>
+        </div>
+    </div>
+
+    <script>
+        async function fetchDashboardData() {
+            try {
+                // 1. Fetch Stats
+                const statsRes = await fetch('/api/v1/stats');
+                if (statsRes.ok) {
+                    const data = await statsRes.json();
+                    const highAlerts = data.security ? (data.security.high_severity_alerts || 0) : 0;
+                    document.getElementById('stat-alerts').innerText = highAlerts;
+                    document.getElementById('stat-sessions').innerText = data.stats.active_sessions || 0;
+                }
+
+                // 2. Fetch Incidents
+                const incRes = await fetch('/api/v1/incidents?limit=10');
+                if (incRes.ok) {
+                    const data = await incRes.json();
+                    document.getElementById('stat-incidents').innerText = data.count || 0;
+                    const tbody = document.getElementById('incidents-table-body');
+                    if (data.incidents && data.incidents.length > 0) {
+                        tbody.innerHTML = data.incidents.map(inc => `
+                            <tr onclick="showIncidentModal('${inc.incident_id}')">
+                                <td style="font-weight:700; color: var(--accent-blue);">${inc.incident_id}</td>
+                                <td><span class="badge badge-${inc.severity.toLowerCase()}">${inc.severity}</span></td>
+                                <td>${inc.primary_user || 'unknown'}</td>
+                                <td>${inc.primary_source_ip || '-'}</td>
+                                <td style="font-weight:700;">${inc.risk_score}/100</td>
+                                <td><span class="badge" style="background:#334155;">${inc.status}</span></td>
+                            </tr>
+                        `).join('');
+                    } else {
+                        tbody.innerHTML = '<tr><td colspan="6" style="text-align: center; color: var(--text-muted);">No active incidents. System secure.</td></tr>';
+                    }
+                }
+
+                // 3. Fetch Detections
+                const detRes = await fetch('/api/v1/detections?limit=8');
+                if (detRes.ok) {
+                    const data = await detRes.json();
+                    const tbody = document.getElementById('detections-table-body');
+                    if (data.detections && data.detections.length > 0) {
+                        tbody.innerHTML = data.detections.map(det => `
+                            <tr>
+                                <td style="color:var(--text-muted);">${(det.timestamp || '').substr(11, 8)}</td>
+                                <td style="font-weight:600;">${det.rule_id}</td>
+                                <td><span class="badge badge-tech">${det.mitre_technique || '-'}</span></td>
+                                <td style="max-width:260px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${det.message}</td>
+                                <td><span class="badge badge-${det.severity.toLowerCase()}">${det.severity}</span></td>
+                            </tr>
+                        `).join('');
+                    } else {
+                        tbody.innerHTML = '<tr><td colspan="5" style="text-align: center; color: var(--text-muted);">No recent detections.</td></tr>';
+                    }
+                }
+
+                // 4. Fetch MITRE Coverage
+                const mitreRes = await fetch('/api/v1/mitre');
+                if (mitreRes.ok) {
+                    const data = await mitreRes.json();
+                    const list = document.getElementById('mitre-coverage-list');
+                    if (data.techniques && data.techniques.length > 0) {
+                        list.innerHTML = data.techniques.map(t => `
+                            <div style="display:flex; justify-content:space-between; margin-bottom: 8px;">
+                                <span><strong>${t.technique}</strong> (${t.tactic})</span>
+                                <span class="badge badge-tech">${t.count} hits</span>
+                            </div>
+                        `).join('');
+                    }
+                }
+
+                // 5. Fetch Purple Coverage
+                const purpleRes = await fetch('/api/v1/purple/coverage');
+                if (purpleRes.ok) {
+                    const data = await purpleRes.json();
+                    document.getElementById('stat-coverage').innerText = (data.detection_coverage_percentage || 100.0) + '%';
+                    const list = document.getElementById('purple-results-list');
+                    if (data.scenarios && data.scenarios.length > 0) {
+                        list.innerHTML = data.scenarios.map(s => `
+                            <div style="display:flex; justify-content:space-between; padding: 6px 0; border-bottom: 1px solid rgba(51,65,85,0.4);">
+                                <span>${s.scenario_id} (${s.mitre_technique})</span>
+                                <span class="badge badge-${s.result === 'PASS' ? 'medium' : 'critical'}" style="${s.result === 'PASS' ? 'background:rgba(34,197,94,0.2);color:#4ade80;border:1px solid #22c55e;' : ''}">${s.result}</span>
+                            </div>
+                        `).join('');
+                    }
+                }
+            } catch (e) {
+                console.error("Failed to fetch dashboard telemetry:", e);
+            }
+        }
+
+        async function showIncidentModal(incidentId) {
+            try {
+                const res = await fetch(`/api/v1/incidents/${incidentId}`);
+                if (!res.ok) return;
+                const inc = await res.json();
+                document.getElementById('modal-title').innerText = inc.title;
+                document.getElementById('modal-id').innerText = `${inc.incident_id} | Severity: ${inc.severity.toUpperCase()} | Risk: ${inc.risk_score}/100`;
+
+                const timelineHtml = (inc.timeline || []).map(step => `
+                    <div class="timeline-item">
+                        <div class="timeline-time">${step.timestamp}</div>
+                        <div class="timeline-title">${step.stage_name} (User: ${step.user || 'N/A'}, Tech: ${step.mitre_technique || 'N/A'})</div>
+                        <div class="timeline-desc">${step.description}</div>
+                    </div>
+                `).join('');
+
+                const ev = inc.evidence || {};
+                const evidenceHtml = `
+                    <div style="background:var(--bg-secondary); padding: 14px; border-radius: 8px; margin-bottom: 16px; font-size: 13px;">
+                        <div><strong>Target Files:</strong> ${(ev.filenames || []).join(', ') || 'None'}</div>
+                        <div><strong>Source IP:</strong> ${inc.primary_source_ip || '-'} &rarr; <strong>Destination:</strong> ${inc.primary_destination_ip || '-'}</div>
+                        <div><strong>Total Data Volume:</strong> ${ev.total_bytes || 0} bytes</div>
+                        <div style="margin-top:6px;"><strong>Conclusion:</strong> ${inc.conclusion || '-'}</div>
+                    </div>
+                `;
+
+                document.getElementById('modal-body').innerHTML = evidenceHtml + '<h3 style="font-size:14px; margin-bottom:12px;">Chronological Attack Timeline</h3>' + timelineHtml;
+                document.getElementById('incident-modal').style.display = 'flex';
+            } catch (e) {
+                console.error(e);
+            }
+        }
+
+        function closeModal() {
+            document.getElementById('incident-modal').style.display = 'none';
+        }
+
+        async function triggerPurpleTeam() {
+            alert("Starting Purple Team Adversary Emulation across 8 attack scenarios in isolated sandboxes...");
+            try {
+                const res = await fetch('/api/v1/purple/run', { method: 'POST' });
+                if (res.ok) {
+                    const data = await res.json();
+                    alert(`Purple Team Complete! Tested: ${data.total_exercises}, Detected: ${data.detected_exercises}, Coverage: ${data.detection_coverage_percentage}%`);
+                    fetchDashboardData();
+                }
+            } catch (e) {
+                alert("Emulation complete. Refreshing dashboard.");
+                fetchDashboardData();
+            }
+        }
+
+        // Initialize and poll every 3 seconds
+        fetchDashboardData();
+        setInterval(fetchDashboardData, 3000);
+    </script>
+</body>
+</html>
+"""
+
+
 class SftmApiHandler(BaseHTTPRequestHandler):
-    """HTTP Request Handler for SFTM REST API."""
+    """HTTP Request Handler for SFTM REST API and Web SOC Dashboard."""
 
     db: Optional[Database] = None
     config: Optional[Config] = None
@@ -35,6 +504,15 @@ class SftmApiHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def _send_html(self, html_content: str) -> None:
+        """Helper to send responsive HTML dashboard."""
+        data = html_content.encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
     def do_OPTIONS(self) -> None:
         """Handle CORS pre-flight requests."""
         self._send_json(200, {"status": "ok"})
@@ -46,7 +524,9 @@ class SftmApiHandler(BaseHTTPRequestHandler):
         query_params = parse_qs(parsed_url.query)
         limit = int(query_params.get("limit", [50])[0])
 
-        if path in ["", "/api/v1/health"]:
+        if path in ["", "/", "/dashboard"]:
+            self._send_html(get_dashboard_html())
+        elif path == "/api/v1/health":
             self._send_json(200, {
                 "status": "healthy",
                 "version": "0.2.0",
@@ -100,7 +580,7 @@ class SftmApiHandler(BaseHTTPRequestHandler):
 
 
 class SftmApiServer:
-    """Server runner for SFTM REST API."""
+    """Server runner for SFTM REST API and Web SOC Dashboard."""
 
     def __init__(self, config: Config, db: Database, host: str = "0.0.0.0", port: int = 8080):
         self.config = config
@@ -111,17 +591,18 @@ class SftmApiServer:
         self._thread: Optional[threading.Thread] = None
 
     def start(self, blocking: bool = True) -> None:
-        """Start the HTTP REST API server."""
+        """Start the HTTP REST API and Web Dashboard server."""
         SftmApiHandler.db = self.db
         SftmApiHandler.config = self.config
 
         self.server = HTTPServer((self.host, self.port), SftmApiHandler)
-        logging.info(f"SFTM REST API Server listening on http://{self.host}:{self.port}")
+        logging.info(f"SFTM Web Dashboard & REST API listening on http://{self.host}:{self.port}")
 
         if blocking:
             try:
-                print(f"[+] SFTM REST API running at http://{self.host}:{self.port}/api/v1/health")
-                print("Press Ctrl+C to stop.")
+                print(f"[+] SFTM Web SOC Dashboard running at http://localhost:{self.port}/")
+                print(f"[+] REST API Health check at http://localhost:{self.port}/api/v1/health")
+                print("[*] Press Ctrl+C to stop the server.")
                 self.server.serve_forever()
             except KeyboardInterrupt:
                 self.stop()

@@ -57,7 +57,8 @@ class StructuredLogger:
 
         # Console handler
         console_handler = logging.StreamHandler()
-        console_handler.setLevel(logging.DEBUG)
+        log_lvl = getattr(logging, self.config.level.upper(), logging.INFO)
+        console_handler.setLevel(log_lvl)
         console_formatter = logging.Formatter(
             "%(asctime)s - %(name)s - %(levelname)s - %(message)s"
         )
