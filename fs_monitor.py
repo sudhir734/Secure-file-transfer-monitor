@@ -93,10 +93,14 @@ class FileSystemMonitor(FileSystemEventHandler):
         filename = os.path.basename(src_path)
 
         # Ignore internal log, database, git, and python cache files
-        norm_path = src_path.replace("\\", "/").lower()
-        ignore_patterns = ["/logs/", "logs/", "/data/", "data/", "/.git/", ".git/", "__pycache__", ".log", ".db", ".sqlite"]
-        if any(pat in norm_path for pat in ignore_patterns):
-            return
+        try:
+            norm_parts = [p.lower() for p in Path(src_path).parts]
+            if any(p in {"logs", ".git", "__pycache__"} for p in norm_parts):
+                return
+            if norm_parts and norm_parts[-1].endswith((".log", ".db", ".sqlite", ".db-journal", "-journal")):
+                return
+        except Exception:
+            pass
 
         # Identify user and process
         username = self._get_current_user()

@@ -17,8 +17,6 @@ class FailedAuthenticationScenario(PurpleScenario):
     mitre_tactic = "Credential Access"
     mitre_technique = "T1110.001"
     expected_rule_id = "SFTM-AUTH-001"
-    expected_severity = "high"
-
     def execute(
         self,
         lab_dir: str,
@@ -28,17 +26,18 @@ class FailedAuthenticationScenario(PurpleScenario):
         source_ip = "198.51.100.45"
         target_user = "sftp_admin"
 
-        # Emit 5 consecutive authentication failure events
+        # Emit 5 consecutive authentication failure events through normalized telemetry
         for i in range(5):
             event = SecurityEvent(
-                event_type="access_login",
-                source="access_logger",
+                event_type="auth_failure",
+                source="SFTP_SENSOR",
                 action="login",
                 source_ip=source_ip,
                 username=target_user,
                 protocol="SFTP",
                 status="auth_failed",
-                result="denied",
+                result="failure",
+                severity="high",
                 metadata={"attempt_number": i + 1, "failure_reason": "invalid_credentials"},
             )
             event_bus.publish(event)

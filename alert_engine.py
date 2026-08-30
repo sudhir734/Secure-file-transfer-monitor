@@ -214,41 +214,43 @@ class AlertEngine:
 
     def evaluate(self, event_data: Union[Dict[str, Any], SecurityEvent]) -> Optional[Alert]:
         """
-        Evaluate event data against alert rules and the stateful DetectionEngine.
-        
-        Accepts a SecurityEvent instance or a legacy dictionary payload.
+        Evaluate event data through the authoritative DetectionEngine and dispatch alerts.
+        Eliminates duplicate detection pipelines by treating DetectionEngine as the single source of truth.
         """
-        # 1. Trigger stateful DetectionEngine evaluation
-        if hasattr(self, "detection_engine") and self.detection_engine:
-            try:
-                self.detection_engine.evaluate(event_data)
-            except Exception as e:
-                self.logger.error(f"Error in DetectionEngine evaluation: {e}")
+        if not hasattr(self, "detection_engine") or not self.detection_engine:
+            return None
 
-        # 2. Legacy AlertRule evaluation
-        if hasattr(event_data, "to_dict"):
-            data = event_data.to_dict()
-            # Unpack metadata fields to top-level if not already present for rule evaluation
-            if "metadata" in data and isinstance(data["metadata"], dict):
-                for k, v in data["metadata"].items():
-                    if k not in data:
-                        data[k] = v
-        else:
-            data = dict(event_data)
-
-        for rule in self._rules:
-            if not rule.enabled:
-                continue
-
-            try:
-                if rule.condition(data):
-                    alert = self._create_alert(rule, data)
-                    self._process_alert(alert)
-                    return alert
-            except Exception as e:
-                self.logger.error(f"Error evaluating alert rule '{rule.name}': {e}")
+        try:
+            detections = self.detection_engine.evaluate(event_data)
+            if detections:
+                first_det = detections[0]
+                alert = Alert(
+                    id=None,
+                    timestamp=first_det.timestamp,
+                    severity=first_det.severity,
+                    category=first_det.category,
+                    message=first_det.message,
+                    source_ip=first_det.evidence.source_ips[0] if first_det.evidence.source_ips else None,
+                    username=first_det.evidence.usernames[0] if first_det.evidence.usernames else None,
+                    filename=first_det.evidence.filenames[0] if first_det.evidence.filenames else None,
+                    protocol=None,
+                    metadata=first_det.metadata,
+                )
+                self._alert_history.append(alert)
+                self._dispatch_callbacks(alert)
+                return alert
+        except Exception as e:
+            self.logger.error(f"Error in DetectionEngine evaluation: {e}")
 
         return None
+
+    def _dispatch_callbacks(self, alert: Alert) -> None:
+        """Dispatch generated alert to registered external callbacks."""
+        for callback in self._callbacks:
+            try:
+                callback(alert)
+            except Exception as e:
+                self.logger.error(f"Error in alert callback: {e}")
 
     def handle_security_event(self, event: SecurityEvent) -> Optional[Alert]:
         """

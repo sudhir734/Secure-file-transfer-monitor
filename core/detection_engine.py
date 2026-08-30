@@ -77,9 +77,37 @@ class DetectionEngine:
             if callback not in self._callbacks:
                 self._callbacks.append(callback)
 
+    @staticmethod
+    def _parse_event_time(ts: Optional[Union[str, datetime, float, int]]) -> float:
+        """
+        Parse event timestamp into epoch seconds (UTC).
+        Supports ISO-8601 strings, datetime objects, and epoch timestamps.
+        """
+        if ts is None:
+            return time.time()
+        if isinstance(ts, (int, float)):
+            return float(ts)
+        if isinstance(ts, datetime):
+            if ts.tzinfo is None:
+                return ts.replace(tzinfo=timezone.utc).timestamp()
+            return ts.timestamp()
+        if isinstance(ts, str):
+            try:
+                # Handle ISO 8601 Z or offset
+                clean_ts = ts.replace("Z", "+00:00")
+                dt = datetime.fromisoformat(clean_ts)
+                if dt.tzinfo is None:
+                    dt = dt.replace(tzinfo=timezone.utc)
+                return dt.timestamp()
+            except Exception:
+                pass
+        return time.time()
+
     def evaluate(self, event_input: Union[SecurityEvent, Dict[str, Any]]) -> List[Detection]:
         """
         Evaluate a security event against all enabled detection rules.
+        Uses the SecurityEvent's actual timestamp for stateful sliding-window calculation,
+        correctly supporting log replay, out-of-order streams, and forensic time analysis.
         
         Accepts a SecurityEvent instance or dictionary.
         Returns a list of generated Detection objects.
@@ -96,7 +124,7 @@ class DetectionEngine:
                 return []
 
         detections_generated: List[Detection] = []
-        now = time.time()
+        event_time = self._parse_event_time(event.timestamp)
 
         with self._lock:
             rules_snapshot = list(self._rules)
@@ -110,12 +138,17 @@ class DetectionEngine:
             state_key = (rule.rule_id, group_key)
 
             with self._lock:
-                # 1. Clean up expired events outside rule's sliding time window
-                cutoff = now - rule.time_window_seconds
-                self._windows[state_key] = [
-                    (t, e) for (t, e) in self._windows[state_key] if t >= cutoff
+                # 1. Clean up events outside rule's sliding time window relative to event_time
+                cutoff = event_time - rule.time_window_seconds
+                # Filter events that fall within [cutoff, event_time]
+                valid_entries = [
+                    (t, e) for (t, e) in self._windows[state_key]
+                    if cutoff <= t <= event_time
                 ]
-                current_window = [e for (t, e) in self._windows[state_key]]
+                # Sort chronologically by event timestamp
+                valid_entries.sort(key=lambda x: x[0])
+                self._windows[state_key] = valid_entries
+                current_window = [e for (t, e) in valid_entries]
 
             # 2. Evaluate condition
             matched = False
@@ -127,13 +160,14 @@ class DetectionEngine:
                 continue
 
             if matched:
-                detection = self._build_detection(rule, event, current_window, group_key)
+                detection = self._build_detection(rule, event, current_window, group_key, event_time)
                 self._process_detection(detection)
                 detections_generated.append(detection)
 
-            # 3. Add current event to window buffer
+            # 3. Add current event to window buffer in chronological position
             with self._lock:
-                self._windows[state_key].append((now, event))
+                self._windows[state_key].append((event_time, event))
+                self._windows[state_key].sort(key=lambda x: x[0])
 
         return detections_generated
 
@@ -176,6 +210,7 @@ class DetectionEngine:
         trigger_event: SecurityEvent,
         window: List[SecurityEvent],
         group_value: str,
+        event_time: Optional[float] = None,
     ) -> Detection:
         """Construct a Detection and compile all forensic evidence."""
         evidence = Evidence()
@@ -212,7 +247,7 @@ class DetectionEngine:
 
         detection = Detection(
             detection_id=str(uuid.uuid4()),
-            timestamp=datetime.now(timezone.utc).isoformat(),
+            timestamp=trigger_event.timestamp or datetime.now(timezone.utc).isoformat(),
             rule_id=rule.rule_id,
             rule_name=rule.name,
             severity=rule.severity.value if hasattr(rule.severity, "value") else str(rule.severity),

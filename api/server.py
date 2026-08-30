@@ -1,6 +1,8 @@
 """
 REST Web API Server and Interactive SOC Web Dashboard for SFTM.
 Provides zero-dependency HTTP REST API endpoints and a complete Web SOC Dashboard UI.
+Supports dynamic light/dark surface contrast where text turns white on dark surfaces
+and pure black on light surfaces.
 """
 
 from datetime import datetime, timezone
@@ -19,27 +21,52 @@ from purple_team.runner import PurpleRunner
 def get_dashboard_html() -> str:
     """Return the responsive Single-Page Application (SPA) HTML for SFTM SOC Web Dashboard."""
     return """<!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>SFTM — SOC Operations Dashboard</title>
     <style>
-        :root {
+        /* Dark Theme (Black/Slate Surface -> White Text) */
+        :root[data-theme="dark"] {
             --bg-primary: #0b1120;
             --bg-secondary: #1e293b;
             --bg-card: #0f172a;
             --border: #334155;
-            --text-main: #f8fafc;
+            --text-main: #ffffff;
             --text-muted: #94a3b8;
+            --text-inverse: #000000;
+            --hover-row: rgba(56, 189, 248, 0.15);
             --accent-blue: #38bdf8;
             --accent-purple: #a855f7;
             --critical: #ef4444;
             --high: #f97316;
             --medium: #eab308;
             --low: #22c55e;
+            --modal-bg: #0f172a;
         }
-        * { box-sizing: border-box; margin: 0; padding: 0; }
+
+        /* Light Theme (White/Light Surface -> Black Text) */
+        :root[data-theme="light"] {
+            --bg-primary: #f8fafc;
+            --bg-secondary: #f1f5f9;
+            --bg-card: #ffffff;
+            --border: #cbd5e1;
+            --text-main: #000000;
+            --text-muted: #475569;
+            --text-inverse: #ffffff;
+            --hover-row: #e0f2fe;
+            --accent-blue: #0284c7;
+            --accent-purple: #7e22ce;
+            --critical: #dc2626;
+            --high: #ea580c;
+            --medium: #ca8a04;
+            --low: #16a34a;
+            --modal-bg: #ffffff;
+        }
+
+        * { box-sizing: border-box; margin: 0; padding: 0; transition: background-color 0.2s ease, color 0.2s ease; }
+
         body {
             font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
             background: var(--bg-primary);
@@ -47,6 +74,23 @@ def get_dashboard_html() -> str:
             padding: 24px;
             line-height: 1.5;
         }
+
+        /* Surface Contrast Rules */
+        .surface-dark {
+            background-color: #0b1120 !important;
+            color: #ffffff !important;
+        }
+        .surface-dark * {
+            color: #ffffff !important;
+        }
+        .surface-light {
+            background-color: #ffffff !important;
+            color: #000000 !important;
+        }
+        .surface-light * {
+            color: #000000 !important;
+        }
+
         header {
             display: flex;
             justify-content: space-between;
@@ -62,23 +106,24 @@ def get_dashboard_html() -> str:
         }
         .logo-badge {
             background: linear-gradient(135deg, #38bdf8, #818cf8);
-            color: #000;
+            color: #000000;
             font-weight: 900;
             padding: 6px 12px;
             border-radius: 8px;
             font-size: 14px;
             letter-spacing: 1px;
         }
-        h1 { font-size: 24px; font-weight: 700; }
+        h1 { font-size: 24px; font-weight: 700; color: var(--text-main); }
         .subtitle { color: var(--text-muted); font-size: 13px; }
         .header-actions { display: flex; gap: 12px; align-items: center; }
+
         .status-pill {
             display: flex;
             align-items: center;
             gap: 6px;
             background: rgba(34, 197, 94, 0.15);
             border: 1px solid rgba(34, 197, 94, 0.4);
-            color: #4ade80;
+            color: var(--low);
             padding: 6px 14px;
             border-radius: 20px;
             font-size: 12px;
@@ -87,7 +132,7 @@ def get_dashboard_html() -> str:
         .status-dot {
             width: 8px;
             height: 8px;
-            background: #22c55e;
+            background: var(--low);
             border-radius: 50%;
             animation: pulse 2s infinite;
         }
@@ -95,7 +140,7 @@ def get_dashboard_html() -> str:
 
         .btn {
             background: var(--accent-blue);
-            color: #0b1120;
+            color: var(--text-inverse);
             border: none;
             padding: 8px 16px;
             border-radius: 8px;
@@ -107,7 +152,12 @@ def get_dashboard_html() -> str:
         .btn:hover { opacity: 0.9; transform: translateY(-1px); }
         .btn-purple {
             background: linear-gradient(135deg, #a855f7, #6366f1);
-            color: #fff;
+            color: #ffffff;
+        }
+        .btn-theme {
+            background: var(--bg-secondary);
+            color: var(--text-main);
+            border: 1px solid var(--border);
         }
 
         .metrics-grid {
@@ -121,7 +171,7 @@ def get_dashboard_html() -> str:
             border: 1px solid var(--border);
             border-radius: 12px;
             padding: 18px;
-            box-shadow: 0 4px 12px rgba(0,0,0,0.2);
+            box-shadow: 0 4px 12px rgba(0,0,0,0.08);
         }
         .card-label { font-size: 12px; color: var(--text-muted); text-transform: uppercase; font-weight: 600; }
         .card-value { font-size: 28px; font-weight: 800; margin-top: 6px; }
@@ -145,7 +195,7 @@ def get_dashboard_html() -> str:
             align-items: center;
             margin-bottom: 12px;
         }
-        .section-title { font-size: 16px; font-weight: 700; }
+        .section-title { font-size: 16px; font-weight: 700; color: var(--text-main); }
 
         table {
             width: 100%;
@@ -162,9 +212,16 @@ def get_dashboard_html() -> str:
         }
         td {
             padding: 12px;
-            border-bottom: 1px solid rgba(51, 65, 85, 0.5);
+            border-bottom: 1px solid var(--border);
+            color: var(--text-main);
         }
-        tr:hover { background: rgba(30, 41, 59, 0.5); cursor: pointer; }
+        tr:hover {
+            background: var(--hover-row);
+            cursor: pointer;
+        }
+        tr:hover td {
+            color: var(--text-main);
+        }
 
         .badge {
             display: inline-block;
@@ -174,10 +231,10 @@ def get_dashboard_html() -> str:
             font-weight: 700;
             text-transform: uppercase;
         }
-        .badge-critical { background: rgba(239, 68, 68, 0.2); color: #f87171; border: 1px solid #ef4444; }
-        .badge-high { background: rgba(249, 115, 22, 0.2); color: #fb923c; border: 1px solid #f97316; }
-        .badge-medium { background: rgba(234, 179, 8, 0.2); color: #facc15; border: 1px solid #eab308; }
-        .badge-tech { background: rgba(56, 189, 248, 0.15); color: #38bdf8; border: 1px solid rgba(56, 189, 248, 0.4); }
+        .badge-critical { background: rgba(239, 68, 68, 0.2); color: var(--critical); border: 1px solid var(--critical); }
+        .badge-high { background: rgba(249, 115, 22, 0.2); color: var(--high); border: 1px solid var(--high); }
+        .badge-medium { background: rgba(234, 179, 8, 0.2); color: var(--medium); border: 1px solid var(--medium); }
+        .badge-tech { background: rgba(56, 189, 248, 0.15); color: var(--accent-blue); border: 1px solid var(--accent-blue); }
 
         /* Modal */
         .modal {
@@ -191,7 +248,7 @@ def get_dashboard_html() -> str:
             justify-content: center;
         }
         .modal-content {
-            background: var(--bg-card);
+            background: var(--modal-bg);
             border: 1px solid var(--border);
             border-radius: 16px;
             width: 90%;
@@ -199,7 +256,8 @@ def get_dashboard_html() -> str:
             max-height: 85vh;
             overflow-y: auto;
             padding: 24px;
-            box-shadow: 0 20px 40px rgba(0,0,0,0.6);
+            box-shadow: 0 20px 40px rgba(0,0,0,0.4);
+            color: var(--text-main);
         }
         .modal-header {
             display: flex;
@@ -216,8 +274,8 @@ def get_dashboard_html() -> str:
             border-left: 2px solid var(--accent-blue);
         }
         .timeline-time { font-size: 11px; color: var(--text-muted); }
-        .timeline-title { font-weight: 700; font-size: 13px; }
-        .timeline-desc { font-size: 12px; color: #cbd5e1; }
+        .timeline-title { font-weight: 700; font-size: 13px; color: var(--text-main); }
+        .timeline-desc { font-size: 12px; color: var(--text-muted); }
     </style>
 </head>
 <body>
@@ -234,6 +292,7 @@ def get_dashboard_html() -> str:
             <div class="status-pill">
                 <div class="status-dot"></div> LIVE MONITORING
             </div>
+            <button class="btn btn-theme" id="theme-btn" onclick="toggleTheme()">☀️ Light Mode</button>
             <button class="btn btn-purple" onclick="triggerPurpleTeam()">⚡ Run Purple Emulation</button>
         </div>
     </header>
@@ -337,6 +396,18 @@ def get_dashboard_html() -> str:
     </div>
 
     <script>
+        function toggleTheme() {
+            const html = document.documentElement;
+            const btn = document.getElementById('theme-btn');
+            if (html.getAttribute('data-theme') === 'dark') {
+                html.setAttribute('data-theme', 'light');
+                btn.innerText = '🌙 Dark Mode';
+            } else {
+                html.setAttribute('data-theme', 'dark');
+                btn.innerText = '☀️ Light Mode';
+            }
+        }
+
         async function fetchDashboardData() {
             try {
                 // 1. Fetch Stats
@@ -362,7 +433,7 @@ def get_dashboard_html() -> str:
                                 <td>${inc.primary_user || 'unknown'}</td>
                                 <td>${inc.primary_source_ip || '-'}</td>
                                 <td style="font-weight:700;">${inc.risk_score}/100</td>
-                                <td><span class="badge" style="background:#334155;">${inc.status}</span></td>
+                                <td><span class="badge" style="background:var(--bg-secondary); border: 1px solid var(--border); color: var(--text-main);">${inc.status}</span></td>
                             </tr>
                         `).join('');
                     } else {
@@ -413,9 +484,9 @@ def get_dashboard_html() -> str:
                     const list = document.getElementById('purple-results-list');
                     if (data.scenarios && data.scenarios.length > 0) {
                         list.innerHTML = data.scenarios.map(s => `
-                            <div style="display:flex; justify-content:space-between; padding: 6px 0; border-bottom: 1px solid rgba(51,65,85,0.4);">
+                            <div style="display:flex; justify-content:space-between; padding: 6px 0; border-bottom: 1px solid var(--border);">
                                 <span>${s.scenario_id} (${s.mitre_technique})</span>
-                                <span class="badge badge-${s.result === 'PASS' ? 'medium' : 'critical'}" style="${s.result === 'PASS' ? 'background:rgba(34,197,94,0.2);color:#4ade80;border:1px solid #22c55e;' : ''}">${s.result}</span>
+                                <span class="badge badge-${s.result === 'PASS' ? 'medium' : 'critical'}" style="${s.result === 'PASS' ? 'background:rgba(34,197,94,0.2);color:var(--low);border:1px solid var(--low);' : ''}">${s.result}</span>
                             </div>
                         `).join('');
                     }
@@ -443,7 +514,7 @@ def get_dashboard_html() -> str:
 
                 const ev = inc.evidence || {};
                 const evidenceHtml = `
-                    <div style="background:var(--bg-secondary); padding: 14px; border-radius: 8px; margin-bottom: 16px; font-size: 13px;">
+                    <div style="background:var(--bg-secondary); padding: 14px; border-radius: 8px; margin-bottom: 16px; font-size: 13px; border: 1px solid var(--border);">
                         <div><strong>Target Files:</strong> ${(ev.filenames || []).join(', ') || 'None'}</div>
                         <div><strong>Source IP:</strong> ${inc.primary_source_ip || '-'} &rarr; <strong>Destination:</strong> ${inc.primary_destination_ip || '-'}</div>
                         <div><strong>Total Data Volume:</strong> ${ev.total_bytes || 0} bytes</div>
