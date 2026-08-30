@@ -49,6 +49,28 @@ class IncidentCorrelator:
             if callback not in self._callbacks:
                 self._callbacks.append(callback)
 
+    @staticmethod
+    def _parse_event_time(ts: Optional[Union[str, datetime, float, int]]) -> float:
+        """Parse event timestamp into epoch seconds (UTC)."""
+        if ts is None:
+            return time.time()
+        if isinstance(ts, (int, float)):
+            return float(ts)
+        if isinstance(ts, datetime):
+            if ts.tzinfo is None:
+                return ts.replace(tzinfo=timezone.utc).timestamp()
+            return ts.timestamp()
+        if isinstance(ts, str):
+            try:
+                clean_ts = ts.replace("Z", "+00:00")
+                dt = datetime.fromisoformat(clean_ts)
+                if dt.tzinfo is None:
+                    dt = dt.replace(tzinfo=timezone.utc)
+                return dt.timestamp()
+            except Exception:
+                pass
+        return time.time()
+
     def process_event(
         self,
         event: SecurityEvent,
@@ -59,15 +81,16 @@ class IncidentCorrelator:
         Returns generated or updated Incident if correlation threshold is met.
         """
         entity_key = event.username or event.source_ip or "unknown_entity"
-        now = time.time()
+        event_time = self._parse_event_time(event.timestamp)
 
         with self._lock:
-            # 1. Clean up expired events outside correlation window
-            cutoff = now - self.correlation_window_seconds
+            # 1. Clean up expired events outside correlation window relative to event_time
+            cutoff = event_time - self.correlation_window_seconds
             self._entity_events[entity_key] = [
-                (t, e, d) for (t, e, d) in self._entity_events[entity_key] if t >= cutoff
+                (t, e, d) for (t, e, d) in self._entity_events[entity_key] if cutoff <= t <= event_time
             ]
-            self._entity_events[entity_key].append((now, event, detection))
+            self._entity_events[entity_key].append((event_time, event, detection))
+            self._entity_events[entity_key].sort(key=lambda x: x[0])
             history = list(self._entity_events[entity_key])
 
         # 2. Evaluate multi-stage kill chains
@@ -78,12 +101,21 @@ class IncidentCorrelator:
 
         return None
 
+    def handle_event(self, event: SecurityEvent) -> Optional[Incident]:
+        """EventBus subscriber alias for incoming SecurityEvents."""
+        return self.process_event(event)
+
+    def handle_detection(self, detection: Detection) -> Optional[Incident]:
+        """DetectionEngine callback alias for incoming Detections."""
+        return self.process_detection(detection)
+
     def process_detection(self, detection: Detection) -> Optional[Incident]:
         """Process a generated Detection directly."""
         # Synthesize a SecurityEvent wrapper if needed
         primary_user = detection.evidence.usernames[0] if detection.evidence.usernames else None
         primary_ip = detection.evidence.source_ips[0] if detection.evidence.source_ips else None
         event = SecurityEvent(
+            timestamp=detection.timestamp,
             event_type=detection.category,
             source="detection_engine",
             action=detection.response_action,
