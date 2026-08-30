@@ -1,10 +1,23 @@
 """
-MITRE ATT&CK Mapping and Coverage Evaluation Engine for SFTM.
-Provides structured mappings for tactics, techniques, data sources, and coverage analytics.
+Evidence-Based MITRE ATT&CK Detection Coverage Matrix Engine for SFTM.
+Maps adversary techniques to real detection rules, telemetry sensors, and Purple Team validations.
+Tracks explicit coverage states: NOT_IMPLEMENTED, IMPLEMENTED, TESTED, VALIDATED, FAILED.
 """
 
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from enum import Enum
+import json
 from typing import Dict, Any, List, Optional
+
+
+class CoverageState(str, Enum):
+    """Explicit evidence-based lifecycle states for MITRE ATT&CK coverage."""
+    NOT_IMPLEMENTED = "NOT_IMPLEMENTED"
+    IMPLEMENTED = "IMPLEMENTED"
+    TESTED = "TESTED"
+    VALIDATED = "VALIDATED"
+    FAILED = "FAILED"
 
 
 @dataclass
@@ -16,6 +29,9 @@ class MitreTechnique:
     description: str
     data_sources: List[str] = field(default_factory=list)
     detection_guidance: str = ""
+    associated_rule_id: Optional[str] = None
+    associated_rule_name: Optional[str] = None
+    associated_scenario_id: Optional[str] = None
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -25,11 +41,46 @@ class MitreTechnique:
             "description": self.description,
             "data_sources": list(self.data_sources),
             "detection_guidance": self.detection_guidance,
+            "associated_rule_id": self.associated_rule_id,
+            "associated_rule_name": self.associated_rule_name,
+            "associated_scenario_id": self.associated_scenario_id,
+        }
+
+
+@dataclass
+class TechniqueCoverageRecord:
+    """Represents an evidence-backed coverage mapping for a specific MITRE technique."""
+    technique_id: str
+    technique_name: str
+    tactic: str
+    rule_id: Optional[str] = None
+    rule_name: Optional[str] = None
+    telemetry_sources: List[str] = field(default_factory=list)
+    purple_scenario_id: Optional[str] = None
+    validation_status: str = CoverageState.NOT_IMPLEMENTED.value
+    last_validated: Optional[str] = None
+    evidence_summary: str = ""
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "technique_id": self.technique_id,
+            "technique_name": self.technique_name,
+            "tactic": self.tactic,
+            "rule_id": self.rule_id,
+            "rule_name": self.rule_name,
+            "telemetry_sources": list(self.telemetry_sources),
+            "purple_scenario_id": self.purple_scenario_id,
+            "validation_status": self.validation_status,
+            "last_validated": self.last_validated,
+            "evidence_summary": self.evidence_summary,
         }
 
 
 class MitreMatrix:
-    """MITRE ATT&CK Matrix repository and coverage evaluator for file transfer and system monitoring."""
+    """
+    Evidence-backed MITRE ATT&CK matrix repository and coverage evaluator.
+    Strictly verifies: Telemetry Sensor -> Detection Rule -> Scenario -> Empirical Validation.
+    """
 
     TACTICS = [
         "Initial Access",
@@ -39,165 +90,142 @@ class MitreMatrix:
         "Defense Evasion",
         "Credential Access",
         "Discovery",
-        "Lateral Movement",
         "Collection",
         "Exfiltration",
         "Impact",
     ]
 
     TECHNIQUES: Dict[str, MitreTechnique] = {
-        # Discovery
         "T1083": MitreTechnique(
             technique_id="T1083",
             name="File and Directory Discovery",
             tactic="Discovery",
-            description="Adversaries may enumerate files and directories or search in specific locations of host or in network shares for certain information within a file system.",
-            data_sources=["File: File Access", "Command: Command Execution"],
-            detection_guidance="Monitor access patterns to sensitive configuration, credential files (.env, /etc/shadow, system32/config), or rapid broad directory enumeration.",
+            description="Adversaries may enumerate sensitive configuration and credential files.",
+            data_sources=["File: File Access", "Filesystem Sensor"],
+            associated_rule_id="SFTM-PATH-001",
+            associated_rule_name="Restricted Path & Secret Discovery",
+            associated_scenario_id="PT-004",
         ),
-        # Credential Access
         "T1110.001": MitreTechnique(
             technique_id="T1110.001",
-            name="Brute Force: Password Guessing",
+            name="Password Guessing / Brute Force",
             tactic="Credential Access",
-            description="Adversaries may systematically guess passwords to authenticate to accounts and services.",
-            data_sources=["User Account: User Account Authentication", "Logon Session: Logon Session Creation"],
-            detection_guidance="Track repeated authentication failures within short sliding time windows from a single IP or user account.",
+            description="Adversaries may iterate through passwords on network services.",
+            data_sources=["User Account: Authentication Log", "SFTP Sensor"],
+            associated_rule_id="SFTM-AUTH-001",
+            associated_rule_name="Repeated Authentication Failures",
+            associated_scenario_id="PT-003",
         ),
-        "T1040": MitreTechnique(
-            technique_id="T1040",
-            name="Network Sniffing / Cleartext Transport",
-            tactic="Credential Access",
-            description="Adversaries may capture network traffic to sniff cleartext authentication credentials or sensitive file payloads.",
-            data_sources=["Network Traffic: Network Traffic Content"],
-            detection_guidance="Enforce strong TLS cipher suites and alert on unencrypted transport protocols or expired certificates.",
+        "T1048.003": MitreTechnique(
+            technique_id="T1048.003",
+            name="Exfiltration Over Alternative Protocol (SFTP/FTP)",
+            tactic="Exfiltration",
+            description="Adversaries may exfiltrate sensitive data over network file transfer protocols.",
+            data_sources=["Network Traffic: Flow", "SFTP Sensor", "FTP Sensor"],
+            associated_rule_id="SFTM-EXFIL-001",
+            associated_rule_name="Mass Data Exfiltration Burst",
+            associated_scenario_id="PT-002",
         ),
-        # Execution
+        "T1560.001": MitreTechnique(
+            technique_id="T1560.001",
+            name="Archive Collected Data",
+            tactic="Collection",
+            description="Adversaries may compress or encrypt data into archive files prior to exfiltration.",
+            data_sources=["File: File Creation", "Filesystem Sensor"],
+            associated_rule_id="SFTM-ARCH-001",
+            associated_rule_name="Large Archive File Creation",
+            associated_scenario_id="PT-005",
+        ),
+        "T1565.001": MitreTechnique(
+            technique_id="T1565.001",
+            name="Stored Data Manipulation / Tampering",
+            tactic="Impact",
+            description="Adversaries may insert, delete, or manipulate data to impact integrity.",
+            data_sources=["File: File Modification", "Integrity Checker"],
+            associated_rule_id="SFTM-INT-001",
+            associated_rule_name="Cryptographic Hash Integrity Mismatch",
+            associated_scenario_id="PT-006",
+        ),
         "T1059": MitreTechnique(
             technique_id="T1059",
             name="Command and Scripting Interpreter",
             tactic="Execution",
-            description="Adversaries may abuse command and script interpreters (PowerShell, bash, cmd) to execute commands, scripts, or binaries.",
-            data_sources=["Process: Process Creation", "Command: Command Execution"],
-            detection_guidance="Correlate file transfers with spawning of LOLBINs or known attacker binaries (e.g. mimikatz, nc, psexec).",
-        ),
-        # Defense Evasion
-        "T1078": MitreTechnique(
-            technique_id="T1078",
-            name="Valid Accounts / Anomalous Timing",
-            tactic="Defense Evasion",
-            description="Adversaries may obtain and abuse credentials of existing accounts, often during off-hours to avoid detection.",
-            data_sources=["Logon Session: Logon Session Creation", "File: File Modification"],
-            detection_guidance="Identify file transfers or sensitive reads occurring outside expected operating hours (e.g. 02:00-05:00 UTC).",
-        ),
-        # Collection
-        "T1560.001": MitreTechnique(
-            technique_id="T1560.001",
-            name="Archive Collected Data: Archive via Utility",
-            tactic="Collection",
-            description="Adversaries may compress or encrypt data using utility programs (zip, tar, 7z) prior to exfiltration.",
-            data_sources=["File: File Creation", "Process: Process Creation"],
-            detection_guidance="Detect creation of archive files in temporary or user directories following high file read volumes.",
-        ),
-        # Exfiltration
-        "T1048.003": MitreTechnique(
-            technique_id="T1048.003",
-            name="Exfiltration Over Alternative Protocol: Exfiltration Over Unencrypted/Non-C2 Protocol",
-            tactic="Exfiltration",
-            description="Adversaries may steal data by transferring it over alternative protocols like SFTP, FTP, or HTTPS.",
-            data_sources=["Network Traffic: Network Traffic Flow", "File: File Access"],
-            detection_guidance="Alert on abnormal cumulative data volumes or high transfer burst rates to external endpoints.",
-        ),
-        "T1041": MitreTechnique(
-            technique_id="T1041",
-            name="Exfiltration Over C2 Channel",
-            tactic="Exfiltration",
-            description="Adversaries may steal data by transferring it over existing command and control channels.",
-            data_sources=["Network Traffic: Network Traffic Flow"],
-            detection_guidance="Identify outbound traffic streams matching known C2 beaconing or tunneling patterns.",
-        ),
-        # Impact
-        "T1565.001": MitreTechnique(
-            technique_id="T1565.001",
-            name="Data Manipulation: Stored Data Manipulation",
-            tactic="Impact",
-            description="Adversaries may insert, delete, or manipulate data at rest to influence external outcomes or cover tracks.",
-            data_sources=["File: File Modification"],
-            detection_guidance="Verify cryptographic SHA-256 hashes against trusted baselines and flag any unauthorized checksum mutations.",
+            description="Adversaries may abuse interpreters to execute malicious commands.",
+            data_sources=["Process: Process Creation", "Threat Intel Engine"],
+            associated_rule_id="SFTM-INTEL-002",
+            associated_rule_name="Context-Enriched Threat Intelligence Match",
+            associated_scenario_id="PT-TI-001",
         ),
     }
 
     @classmethod
-    def get_technique(cls, technique_id: str) -> Optional[MitreTechnique]:
-        """Retrieve details for a specific MITRE ATT&CK technique."""
-        return cls.TECHNIQUES.get(technique_id)
-
-    @classmethod
-    def get_techniques_for_tactic(cls, tactic: str) -> List[MitreTechnique]:
-        """Retrieve all techniques mapped under a specific tactic."""
-        return [t for t in cls.TECHNIQUES.values() if t.tactic.lower() == tactic.lower()]
-
-    @classmethod
-    def get_all_tactics(cls) -> List[str]:
-        """Get all standard tactics."""
-        return list(cls.TACTICS)
-
-    @classmethod
-    def get_all_techniques(cls) -> List[MitreTechnique]:
-        """Get all defined techniques."""
-        return list(cls.TECHNIQUES.values())
-
-    @classmethod
-    def evaluate_coverage(
-        cls,
-        monitored_techniques: List[str],
-        observed_detections_by_technique: Optional[Dict[str, int]] = None,
-    ) -> Dict[str, Any]:
+    def evaluate_coverage(cls, purple_results: Optional[List[Any]] = None) -> Dict[str, Any]:
         """
-        Evaluate defensive coverage and gaps across the MITRE ATT&CK matrix.
-        
-        Args:
-            monitored_techniques: List of technique IDs with active detection rules.
-            observed_detections_by_technique: Optional mapping of technique IDs to observed detection counts.
+        Evaluate honest evidence-backed coverage matrix across all mapped techniques.
         """
-        total_matrix_techniques = len(cls.TECHNIQUES)
-        unique_monitored = list(set(t for t in monitored_techniques if t in cls.TECHNIQUES))
-        
-        monitored_count = len(unique_monitored)
-        coverage_pct = round((monitored_count / total_matrix_techniques) * 100, 1) if total_matrix_techniques > 0 else 0.0
+        results_map = {}
+        if purple_results:
+            for r in purple_results:
+                tech = getattr(r, "mitre_technique", None)
+                if tech:
+                    results_map[tech] = r
 
-        tactics_coverage: Dict[str, Dict[str, Any]] = {}
-        for tactic in cls.TACTICS:
-            tactic_techs = cls.get_techniques_for_tactic(tactic)
-            if not tactic_techs:
-                continue
-            tech_ids = [t.technique_id for t in tactic_techs]
-            covered_in_tactic = [t for t in tech_ids if t in unique_monitored]
-            tactics_coverage[tactic] = {
-                "total_techniques": len(tech_ids),
-                "covered_techniques": len(covered_in_tactic),
-                "techniques": [
-                    {
-                        "technique_id": t.technique_id,
-                        "name": t.name,
-                        "is_monitored": t.technique_id in unique_monitored,
-                        "observed_detections": (observed_detections_by_technique or {}).get(t.technique_id, 0),
-                    }
-                    for t in tactic_techs
-                ],
-            }
+        records: List[TechniqueCoverageRecord] = []
+        implemented_count = 0
+        tested_count = 0
+        validated_count = 0
+        failed_count = 0
 
-        gaps = [
-            t.to_dict()
-            for t in cls.TECHNIQUES.values()
-            if t.technique_id not in unique_monitored
-        ]
+        for tech_id, tech in cls.TECHNIQUES.items():
+            rule_id = tech.associated_rule_id
+            scenario_id = tech.associated_scenario_id
+            sources = tech.data_sources
 
+            # Base state
+            if not rule_id:
+                state = CoverageState.NOT_IMPLEMENTED
+                summary = "No detection rule implemented."
+            else:
+                implemented_count += 1
+                state = CoverageState.IMPLEMENTED
+                summary = f"Rule {rule_id} implemented."
+
+            # Check Purple Validation
+            purple_res = results_map.get(tech_id)
+            if purple_res:
+                tested_count += 1
+                if getattr(purple_res, "result", "") == "PASS":
+                    validated_count += 1
+                    state = CoverageState.VALIDATED
+                    summary = f"Validated via scenario {scenario_id or purple_res.scenario_id}: PASS"
+                else:
+                    failed_count += 1
+                    state = CoverageState.FAILED
+                    summary = f"Tested via scenario {scenario_id or purple_res.scenario_id}: FAILED"
+
+            rec = TechniqueCoverageRecord(
+                technique_id=tech_id,
+                technique_name=tech.name,
+                tactic=tech.tactic,
+                rule_id=rule_id,
+                rule_name=tech.associated_rule_name,
+                telemetry_sources=sources,
+                purple_scenario_id=scenario_id,
+                validation_status=state.value,
+                last_validated=getattr(purple_res, "timestamp", None),
+                evidence_summary=summary,
+            )
+            records.append(rec)
+
+        total = len(cls.TECHNIQUES)
         return {
-            "total_techniques": total_matrix_techniques,
-            "monitored_techniques_count": monitored_count,
-            "coverage_percentage": coverage_pct,
-            "monitored_technique_ids": unique_monitored,
-            "tactics_breakdown": tactics_coverage,
-            "gaps": gaps,
+            "total_mapped_techniques": total,
+            "implemented_count": implemented_count,
+            "tested_count": tested_count,
+            "validated_count": validated_count,
+            "failed_count": failed_count,
+            "implemented_coverage_pct": round((implemented_count / total) * 100, 1) if total > 0 else 0.0,
+            "tested_coverage_pct": round((tested_count / total) * 100, 1) if total > 0 else 0.0,
+            "validated_coverage_pct": round((validated_count / total) * 100, 1) if total > 0 else 0.0,
+            "matrix": [r.to_dict() for r in records],
         }

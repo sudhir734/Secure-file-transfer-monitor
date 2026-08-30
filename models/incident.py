@@ -103,9 +103,15 @@ class Incident:
     severity: str = "high"
     status: str = "open"
     risk_score: int = 75
+    confidence: float = 85.0
     primary_user: Optional[str] = None
     primary_source_ip: Optional[str] = None
     primary_destination_ip: Optional[str] = None
+    users: List[str] = field(default_factory=list)
+    source_ips: List[str] = field(default_factory=list)
+    resources: List[str] = field(default_factory=list)
+    related_events: List[str] = field(default_factory=list)
+    related_detections: List[str] = field(default_factory=list)
     detection_rules: List[str] = field(default_factory=list)
     mitre_tactics: List[str] = field(default_factory=list)
     mitre_techniques: List[str] = field(default_factory=list)
@@ -115,6 +121,46 @@ class Incident:
     conclusion: str = ""
     metadata: Dict[str, Any] = field(default_factory=dict)
 
+    @property
+    def first_seen(self) -> str:
+        return self.timestamp_start
+
+    @property
+    def last_seen(self) -> str:
+        return self.timestamp_end
+
+    @property
+    def event_count(self) -> int:
+        return len(self.related_events) or len(self.timeline)
+
+    @property
+    def detection_count(self) -> int:
+        return len(self.related_detections) or len(self.detection_rules)
+
+    def add_timeline_step(
+        self,
+        timestamp: str,
+        stage_name: str,
+        description: str,
+        user: Optional[str] = None,
+        source_ip: Optional[str] = None,
+        resource: Optional[str] = None,
+        mitre_technique: Optional[str] = None,
+        mitre_tactic: Optional[str] = None,
+    ) -> None:
+        """Helper to create and append a timeline step."""
+        entry = TimelineEntry(
+            timestamp=timestamp,
+            stage_name=stage_name,
+            description=description,
+            user=user or self.primary_user,
+            source_ip=source_ip or self.primary_source_ip,
+            resource=resource,
+            mitre_technique=mitre_technique,
+            mitre_tactic=mitre_tactic,
+        )
+        self.add_timeline_entry(entry)
+
     def add_timeline_entry(self, entry: TimelineEntry) -> None:
         """Add a chronological entry and update incident time bounds."""
         self.timeline.append(entry)
@@ -122,6 +168,14 @@ class Incident:
         if self.timeline:
             self.timestamp_start = self.timeline[0].timestamp
             self.timestamp_end = self.timeline[-1].timestamp
+        if entry.user and entry.user not in self.users:
+            self.users.append(entry.user)
+        if entry.source_ip and entry.source_ip not in self.source_ips:
+            self.source_ips.append(entry.source_ip)
+        if entry.resource and entry.resource not in self.resources:
+            self.resources.append(entry.resource)
+        if entry.event_id and entry.event_id not in self.related_events:
+            self.related_events.append(entry.event_id)
         if entry.mitre_tactic and entry.mitre_tactic not in self.mitre_tactics:
             self.mitre_tactics.append(entry.mitre_tactic)
         if entry.mitre_technique and entry.mitre_technique not in self.mitre_techniques:

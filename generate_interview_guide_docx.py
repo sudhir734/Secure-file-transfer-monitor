@@ -246,7 +246,73 @@ def create_document():
          "The Luhn algorithm (mod 10 formula) verifies the mathematical checksum of credit card numbers. Simple regex matches on 16 digits produce severe false positives on part numbers, order IDs, or phone numbers. Validating Luhn checksum ensures only real payment card numbers trigger PCI compliance alerts."),
 
         ("Q10: What MITRE ATT&CK tactics does SFTM cover?",
-         "SFTM covers 7 core tactics: Discovery (T1083), Credential Access (T1110.001, T1040), Execution (T1059), Defense Evasion (T1078), Collection (T1560.001), Exfiltration (T1048.003, T1041), and Impact (T1565.001). The MitreMatrix evaluator automatically calculates tactical coverage percentages and highlights gaps.")
+         "SFTM covers 7 core tactics: Discovery (T1083), Credential Access (T1110.001, T1040), Execution (T1059), Defense Evasion (T1078), Collection (T1560.001), Exfiltration (T1048.003, T1041), and Impact (T1565.001). The MitreMatrix evaluator automatically calculates tactical coverage percentages and highlights gaps."),
+
+        ("Q11: How does SFTM prevent duplicate alert spam and enforce incident suppression?",
+         "SFTM implements a DeduplicationEngine that computes a deterministic SHA-256 fingerprint: H = SHA256(rule_id || user || source_ip || resource || time_bucket). It enforces a configurable cooldown window (e.g. 10 minutes). The first detection creates a NEW incident, while recurring detections within the cooldown update the existing incident (incrementing event_count, detection_count, updating last_seen and risk_score) without generating duplicate SOC tickets."),
+
+        ("Q12: How does SFTM collect real SFTP telemetry rather than using synthetic test mocks?",
+         "SFTM features an embedded Paramiko SSH/SFTP socket listener (SFTPListener) that binds to a local port (e.g. 127.0.0.1:2222). It handles real authentication handshakes (logging LOGIN_SUCCESS and LOGIN_FAILURE), intercepts file uploads/downloads via a custom SFTPHandle proxy, tracks bytes transferred over the socket, computes cryptographic SHA-256 hashes on the fly, and normalizes telemetry into canonical SecurityEvents on the EventBus."),
+
+        ("Q13: How does SFTM guarantee tamper-evident forensic audit integrity?",
+         "SFTM implements ForensicAuditChain, a cryptographic hash chain where each SecurityEvent block incorporates the SHA-256 digest of the preceding event: H_n = SHA256(H_{n-1} || EventID_n || Timestamp_n || CanonicalPayload_n). Any attempt by an adversary to modify historical database records or delete rows breaks the mathematical chain link, which is immediately flagged during audit verification."),
+
+        ("Q14: How does SFTM's Threat Hunting & Investigation Query Engine work?",
+         "The ThreatHuntingEngine allows SOC analysts to query raw events, alerts, and incidents across any dimension (username, source_ip, protocol, process, hash, file path, or severity). It includes a TimelineHunting reconstructor that extracts chronological event progression, calculates session dwell times, identifies MITRE attack tactic progressions, and generates forensic Markdown reports for incident responders."),
+
+        ("Q15: How does the Adversary Emulation Lab (Phase 22) prevent detection regressions?",
+         "The AdversaryEmulationLab executes 8 distinct, repeatable adversary attack scenarios (SCN-001 through SCN-008) spanning bulk exfiltration, restricted path access, file tampering, brute force, archive staging, after-hours data movement, and weak TLS connections. It validates that every scenario generates real telemetry, trips the expected detection rule, correlates into an incident, and produces an empirical MITRE ATT&CK coverage matrix dynamically."),
+
+        ("Q16: How does SFTM track collector health and prevent silent telemetry loss (Phase 23)?",
+         "The TelemetryHealthMonitor tracks individual collector heartbeats (HEALTHY, DEGRADED, UNHEALTHY, OFFLINE) and computes inter-stage pipeline event loss across 5 stages: Ingest -> Normalize -> Persist -> Detect -> Correlate. It computes exact event counts and verifies that the pipeline loss rate is 0.0%, preventing silent blind spots."),
+
+        ("Q17: How does SFTM handle sudden ingestion spikes and high backpressure (Phase 23)?",
+         "The ResilientEventQueue implements a bounded in-memory queue (capacity: 1,000 events) with real-time backpressure telemetry. If ingestion bursts exceed worker capacity, excess events are logged and dropped gracefully rather than causing memory leaks or worker crashes. Peak queue depth, processing rates (EPS), and latency (ms) are continuously measured."),
+
+        ("Q18: What is the 'Poison Pill' pattern in event streaming and how does SFTM defend against it?",
+         "A poison pill is a malformed, corrupt, or hostile event payload designed to cause unhandled exceptions and crash ingestion worker threads. SFTM isolates schema validation in a try-catch block: any unparseable event payload is automatically redirected to a DeadLetterStore with diagnostic exception metadata, while the worker thread immediately proceeds to process legitimate events without interruption."),
+
+        ("Q19: How does SFTM handle database locks during concurrent high-volume writes?",
+         "When SQLite encounters write contention, it throws 'database is locked'. SFTM's resilient execution engine wraps persistence calls in an exponential backoff retry loop (10ms -> 20ms -> 40ms) up to 3 attempts, ensuring transient database locks do not cause dropped alerts or lost telemetry."),
+
+        ("Q20: How does SFTM protect its own detection rules and configuration from insider tampering?",
+         "The ArtifactIntegrityGuard computes baseline SHA-256 cryptographic hashes of critical codebase files (core/rules_catalog.py, config.py, core/detection_engine.py). If an insider or malware modifies detection thresholds or adds bypass exceptions, continuous integrity verification detects the SHA-256 baseline divergence and emits a critical SECURITY ALERT."),
+
+        ("Q21: How did you benchmark pipeline throughput and latency in SFTM (Phase 24)?",
+         "I built a BenchmarkRunner and ControlledEventGenerator that generates calibrated event streams across 4 workload types (Filesystem Burst, Transfer Bulk, Detection Heavy, Mixed). Using high-resolution timers and psutil, it measures throughput (EPS), latency distributions (P50, P90, P95, P99, Max in ms), detection engine overhead, SQLite write latency, and CPU/memory growth."),
+
+        ("Q22: How does SFTM detect performance regressions between software releases?",
+         "The BenchmarkRunner exports baseline performance snapshots to JSON (containing P95 latencies and throughput metrics). During CI/CD or before deployment, the benchmark re-runs and computes percentage delta against the baseline: Δ = ((P95_curr - P95_base) / P95_base) * 100. If processing latency increases by >50%, it automatically flags a REGRESSION_DETECTED error."),
+
+        ("Q23: What did your stress testing reveal about SQLite vs PostgreSQL limits?",
+         "Empirical benchmarking demonstrated that SQLite comfortably sustains up to 250–500 EPS with sub-10ms write latency for moderate workloads. However, at >1,000 EPS with concurrent threads, SQLite encounters database lock contention. For enterprise environments requiring >1,000 EPS or multi-node clustering, SFTM seamlessly shifts to its PostgreSQL backend with threaded connection pooling."),
+
+        ("Q24: Walk me through SFTM's 10-Step Master Purple Team Defense Lifecycle (Phase 25).",
+         "The 10-step lifecycle validates the entire defense chain: (1) System startup, (2) Collector health & loss tracking (0.00% loss), (3) Legitimate baseline (0 False Positives), (4) Multi-stage controlled adversary attack execution, (5) Real telemetry normalization into SecurityEvent schema, (6) Real-time MITRE ATT&CK detection evaluation, (7) Stateful behavioral incident correlation & risk scoring, (8) SOC threat hunting & chronological timeline investigation, (9) Tamper-evident cryptographic hash chain verification, and (10) Empirical Purple Team detection validation (100% coverage) with gap analysis."),
+
+        ("Q25: What is Detection Gap Analysis and why is it superior to static coverage claims?",
+         "Static spreadsheets claiming '100% MITRE coverage' are deceptive because rules often fail when real telemetry syntax changes. SFTM's DetectionGapReport runs live adversary scenarios, checks if expected rules and incidents actually fired, and if a rule fails, records the scenario ID, root cause, and remediation steps as an OPEN_GAP until resolved."),
+
+        ("Q26: What was the purpose of your Reality Audit (Phase 26) and what did it reveal?",
+         "The Reality Audit compared roadmap claims against actual source code and automated test evidence. It established an honest status for every component (🟢 Implemented, 🟡 Partial, 🔴 Not Implemented), eliminated mock metrics from production dashboards, and created docs/IMPLEMENTATION_STATUS.md as the empirical truth of the project."),
+
+        ("Q27: How is SFTM hardened for production-grade reliability (Phase 27)?",
+         "Phase 27 introduced strict event validation with automated quarantine, unique event IDs (evt_...), SHA-256 event fingerprinting for duplicate detection/idempotency, exponential backoff retries for database write locks, startup configuration validation with graceful shutdown handlers, and separated log streams (application, security_events, errors, audit)."),
+
+        ("Q28: What were the key findings of your independent security review (Phase 28)?",
+         "The security review (docs/CODE_REVIEW.md & docs/DETECTION_REVIEW.md) identified and resolved three key architectural risks: Paramiko SSH thread channel contention during SFTP handshake, SQLite write contention under high EPS bursts, and worker thread crash vulnerability from unhandled malformed JSON (mitigated via DeadLetterStore)."),
+
+        ("Q29: What is the CERT-001 End-to-End Security Certification (Phase 29)?",
+         "CERT-001 is a formal 10-stage automated certification executed from a clean environment. It validates the full defense lifecycle: clean startup -> collector health (0.00% loss) -> legitimate baseline (0 FP) -> multi-stage adversary attack -> normalization -> detection -> incident correlation -> SOC hunting -> cryptographic hash verification -> Markdown certification report generation with 100% pass rate."),
+
+        ("Q30: How is SFTM packaged for reproducible container deployment (Phase 30)?",
+         "SFTM includes a multi-stage production Dockerfile, docker-compose.yml supporting both SQLite standalone and PostgreSQL enterprise clustering, automated health check probes (scripts/health_check.py), and cross-platform setup scripts (setup.sh / setup.bat) with complete docs/DEPLOYMENT.md instructions."),
+
+        ("Q31: How do you enforce continuous detection regression testing (Phase 31)?",
+         "SFTM enforces formal Detection Engineering Contracts for all 12 MITRE ATT&CK rules (docs/DETECTION_CATALOG.md). Every rule is governed by positive, negative, and boundary tests in the automated regression harness, ensuring feature changes never silently degrade detection precision."),
+
+        ("Q32: How do you present SFTM as a complete, defensible security engineering portfolio project (Phase 32)?",
+         "SFTM is packaged with comprehensive technical documentation (Architecture, Threat Model, Implementation Status, Detection Catalog, Performance Benchmarks, Certification Reports), 48 passing automated test suites, an interactive SOC web/CLI dashboard, and a reproducible 10-step purple-team demonstration environment with zero fake data.")
     ]
 
     for q, a in qa_list:

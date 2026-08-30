@@ -31,6 +31,8 @@ class AlertCategory(Enum):
     CREDENTIAL_ACCESS = "credential_access"
     DEFENSE_EVASION = "defense_evasion"
     DISCOVERY = "discovery"
+    COLLECTION = "collection"
+    INSECURE_PROTOCOL = "insecure_protocol"
 
 
 @dataclass

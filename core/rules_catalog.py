@@ -84,17 +84,20 @@ def get_default_rules(restricted_paths: Optional[List[str]] = None) -> List[Dete
 
     # 3. Cryptographic Integrity Failure Rule
     def cond_integrity(event: SecurityEvent, window: List[SecurityEvent]) -> bool:
-        if event.event_type == "integrity_check" and (event.result == "failure" or event.status == "tampered"):
-            return True
+        if event.event_type in ["file_tampered", "integrity_check", "file_modified"]:
+            if event.result == "failure" or event.status == "tampered":
+                return True
+            if event.hash_before and event.hash_after and event.hash_before != event.hash_after:
+                return True
         if event.metadata.get("error") and "mismatch" in str(event.metadata.get("error", "")).lower():
             return True
         return False
 
     rule_integrity = DetectionRule(
-        rule_id="SFTM-INT-001",
+        rule_id="SFTM-INTEG-001",
         name="Cryptographic File Integrity Violation",
         description="File hash verification failed, indicating possible unauthorized tampering.",
-        severity=AlertSeverity.CRITICAL,
+        severity=AlertSeverity.HIGH,
         category=AlertCategory.INTEGRITY_FAILURE,
         condition=cond_integrity,
         threshold=1,
@@ -108,7 +111,7 @@ def get_default_rules(restricted_paths: Optional[List[str]] = None) -> List[Dete
 
     # 4. Brute Force / Rapid Authentication Failures Rule
     def cond_auth(event: SecurityEvent, window: List[SecurityEvent]) -> bool:
-        if event.result in ["denied", "failure", "auth_failed"] or event.status in ["auth_failed", "denied"]:
+        if event.result in ["denied", "failure", "auth_failed"] or event.status in ["auth_failed", "denied"] or event.action == "login_failed":
             return len(window) + 1 >= 5
         return False
 
@@ -175,14 +178,19 @@ def get_default_rules(restricted_paths: Optional[List[str]] = None) -> List[Dete
 
     # 7. Insecure Encryption / Cipher Violation Rule
     def cond_encryption(event: SecurityEvent, window: List[SecurityEvent]) -> bool:
-        if event.event_type == "encryption_audit":
-            return event.result == "failure" or event.status == "invalid" or event.severity in ["high", "critical"]
+        if event.event_type in ["encryption_audit", "https.tls.validation.failure", "ftp.tls.validation"]:
+            return True
+        if event.status in ["insecure_tls", "invalid"]:
+            return True
+        tls_ver = event.metadata.get("tls_version", "")
+        if tls_ver in ["TLSv1.0", "TLSv1.1", "SSLv3", "SSLv2"]:
+            return True
         return False
 
     rule_enc = DetectionRule(
-        rule_id="SFTM-ENC-001",
+        rule_id="SFTM-TLS-001",
         name="Insecure Transport Encryption Violation",
-        description="Insecure cipher suite, expired SSL certificate, or failed TLS validation.",
+        description="Insecure cipher suite, expired SSL certificate, or deprecated TLS version.",
         severity=AlertSeverity.HIGH,
         category=AlertCategory.ENCRYPTION_ISSUE,
         condition=cond_encryption,
@@ -190,12 +198,35 @@ def get_default_rules(restricted_paths: Optional[List[str]] = None) -> List[Dete
         time_window_seconds=60,
         group_by="source_ip",
         mitre_tactic="Credential Access",
-        mitre_technique="T1040",
+        mitre_technique="T1573",
         response_action="ALERT",
         message_template="Encryption audit violation on {protocol} connection from {group_value}: {error}",
     )
 
-    # 8. Data Loss Prevention (DLP) Sensitive Secrets Rule
+    # 8. Suspicious Archive Creation Staging Rule
+    def cond_archive(event: SecurityEvent, window: List[SecurityEvent]) -> bool:
+        target = (event.filename or event.filepath or "").lower()
+        if any(target.endswith(ext) for ext in [".zip", ".tar", ".gz", ".7z", ".rar", ".bz2"]):
+            return event.action in ["create", "upload", "modify", "read"]
+        return False
+
+    rule_arch = DetectionRule(
+        rule_id="SFTM-ARCH-001",
+        name="Suspicious Archive File Creation",
+        description="Creation or modification of archive container commonly used for staging exfiltration payloads.",
+        severity=AlertSeverity.MEDIUM,
+        category=AlertCategory.COLLECTION,
+        condition=cond_archive,
+        threshold=1,
+        time_window_seconds=60,
+        group_by="username",
+        mitre_tactic="Collection",
+        mitre_technique="T1560.001",
+        response_action="ALERT",
+        message_template="Suspicious archive staged: {filename} by {group_value}",
+    )
+
+    # 9. Data Loss Prevention (DLP) Sensitive Secrets Rule
     def cond_dlp(event: SecurityEvent, window: List[SecurityEvent]) -> bool:
         if event.metadata.get("has_sensitive_content") or event.metadata.get("dlp_findings"):
             return True
@@ -217,7 +248,7 @@ def get_default_rules(restricted_paths: Optional[List[str]] = None) -> List[Dete
         message_template="DLP violation: sensitive secrets exposed in {filename} by {group_value}",
     )
 
-    # 9. UEBA Statistical Anomaly Rule
+    # 10. UEBA Statistical Anomaly Rule
     def cond_ueba(event: SecurityEvent, window: List[SecurityEvent]) -> bool:
         if event.metadata.get("ueba_anomaly") or (event.metadata.get("z_score") and event.metadata.get("z_score") >= 3.0):
             return True
@@ -239,14 +270,49 @@ def get_default_rules(restricted_paths: Optional[List[str]] = None) -> List[Dete
         message_template="UEBA Anomaly: user {group_value} deviated significantly from baseline (Z-Score: {z_score})",
     )
 
+    rule_integrity_legacy = DetectionRule(
+        rule_id="SFTM-INT-001",
+        name="Cryptographic File Integrity Violation",
+        description="File hash verification failed, indicating possible unauthorized tampering.",
+        severity=AlertSeverity.CRITICAL,
+        category=AlertCategory.INTEGRITY_FAILURE,
+        condition=cond_integrity,
+        threshold=1,
+        time_window_seconds=60,
+        group_by="filepath",
+        mitre_tactic="Impact",
+        mitre_technique="T1565.001",
+        response_action="ALERT",
+        message_template="File integrity violation on {filename}: expected hash mismatch",
+    )
+
+    rule_enc_legacy = DetectionRule(
+        rule_id="SFTM-ENC-001",
+        name="Insecure Transport Encryption Violation",
+        description="Insecure cipher suite, expired SSL certificate, or deprecated TLS version.",
+        severity=AlertSeverity.HIGH,
+        category=AlertCategory.ENCRYPTION_ISSUE,
+        condition=cond_encryption,
+        threshold=1,
+        time_window_seconds=60,
+        group_by="source_ip",
+        mitre_tactic="Credential Access",
+        mitre_technique="T1573",
+        response_action="ALERT",
+        message_template="Encryption audit violation on {protocol} connection from {group_value}: {error}",
+    )
+
     return [
         rule_exfil,
         rule_path,
         rule_integrity,
+        rule_integrity_legacy,
         rule_auth,
         rule_time,
         rule_intel,
         rule_enc,
+        rule_enc_legacy,
+        rule_arch,
         rule_dlp,
         rule_ueba,
     ]

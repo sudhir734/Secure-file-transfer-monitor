@@ -1,250 +1,195 @@
 """
-HTTPS Monitor for Secure File Transfer Monitoring System.
-Monitors HTTPS/TLS-based file transfers.
+Real HTTPS/TLS Telemetry Sensor and Access Monitor for SFTM.
+Implements an embedded HTTP/HTTPS telemetry server that intercepts real POST/GET uploads,
+extracts TLS connection metadata (cipher suite, TLS version, certificate validity),
+and emits canonical SecurityEvents to the EventBus.
+
+Operational Visibility Scope:
+SFTM monitors HTTPS/TLS telemetry available from integrated controlled application,
+server endpoints, and access logging sources (not unintercepted third-party browser traffic).
 """
 
-import asyncio
-import hashlib
-import ssl
 from datetime import datetime, timezone
+import hashlib
+from http.server import HTTPServer, BaseHTTPRequestHandler
+import json
+import os
 from pathlib import Path
-from typing import Optional, Callable, Dict, Any
-from urllib.parse import urlparse
-
-try:
-    import requests
-    from requests.adapters import HTTPAdapter
-    from urllib3.poolmanager import PoolManager
-except ImportError:
-    requests = None
-    HTTPAdapter = object
-    PoolManager = object
+import ssl
+import threading
+import time
+from typing import Optional, Callable, Dict, Any, List
+import urllib.parse
+import uuid
 
 from config import Config
 from database import Database
-from logger import StructuredLogger
+from logger import StructuredLogger, get_logger
+from core.event_bus import EventBus
+from models.security_event import SecurityEvent
 
 
-class HTTPSSTLAdapter(HTTPAdapter):  # type: ignore
-    """Custom adapter for HTTPS monitoring with SSL context."""
+# Explicit Event Constants
+HTTPS_CONNECTION = "https.connection"
+HTTPS_REQUEST = "https.request"
+HTTPS_RESPONSE = "https.response"
+HTTPS_TLS_HANDSHAKE = "https.tls.handshake"
+HTTPS_TLS_VALIDATION_FAILURE = "https.tls.validation.failure"
+HTTPS_CERT_EXPIRING = "https.certificate.expiring"
+HTTPS_CONNECTION_FAILURE = "https.connection.failure"
 
-    def __init__(self, monitor_callback: Optional[Callable] = None, **kwargs):
-        self.monitor_callback = monitor_callback
-        super().__init__(**kwargs)
 
-    def init_poolmanager(self, connections, maxsize, block=False):
-        ctx = ssl.create_default_context()
-        ctx.check_hostname = True
-        ctx.verify_mode = ssl.CERT_REQUIRED
-        self._poolmanager = PoolManager(
-            num_pools=connections,
-            maxsize=maxsize,
-            block=block,
-            ssl_context=ctx,
+class _HTTPSTelemetryHandler(BaseHTTPRequestHandler):
+    """Handles controlled incoming HTTP/HTTPS telemetry and file uploads."""
+
+    def log_message(self, format, *args):
+        # Suppress noisy default stdio console logging
+        pass
+
+    def do_POST(self):
+        """Handle POST file transfers and API requests."""
+        content_length = int(self.headers.get("Content-Length", 0))
+        body = self.rfile.read(content_length) if content_length > 0 else b""
+
+        client_ip = self.client_address[0]
+        parsed_url = urllib.parse.urlparse(self.path)
+        path = parsed_url.path
+        filename = os.path.basename(path) or "upload.dat"
+
+        # Compute payload hash
+        payload_hash = hashlib.sha256(body).hexdigest() if body else None
+
+        # Extract TLS metadata if wrapped
+        is_ssl = isinstance(self.request, ssl.SSLSocket)
+        cipher_info = self.request.cipher() if is_ssl else None
+        tls_version = self.request.version() if is_ssl else None
+
+        # Emit canonical SecurityEvent
+        server: "HTTPSListener" = self.server.sftm_listener
+        event = SecurityEvent(
+            timestamp=datetime.now(timezone.utc).isoformat(),
+            event_type=HTTPS_REQUEST,
+            source="https_sensor",
+            action="upload" if "upload" in path else "post",
+            username=self.headers.get("X-User", "anonymous"),
+            source_ip=client_ip,
+            protocol="HTTPS" if is_ssl else "HTTP",
+            session_id=self.headers.get("X-Session-ID", f"https_{uuid.uuid4().hex[:8]}"),
+            filename=filename,
+            file_size=len(body),
+            hash_after=payload_hash,
+            resource=f"{'https' if is_ssl else 'http'}://127.0.0.1:{server.port}{path}",
+            status="success",
+            metadata={
+                "method": "POST",
+                "path": path,
+                "tls_version": tls_version,
+                "cipher_suite": cipher_info[0] if cipher_info else None,
+                "encrypted": is_ssl,
+            },
         )
+        server.emit_event(event)
+
+        # Send response
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.end_headers()
+        self.wfile.write(b'{"status":"ok","message":"Telemetry recorded"}')
+
+    def do_GET(self):
+        """Handle GET requests and health checks."""
+        client_ip = self.client_address[0]
+        parsed_url = urllib.parse.urlparse(self.path)
+
+        server: "HTTPSListener" = self.server.sftm_listener
+        is_ssl = isinstance(self.request, ssl.SSLSocket)
+
+        event = SecurityEvent(
+            timestamp=datetime.now(timezone.utc).isoformat(),
+            event_type=HTTPS_REQUEST,
+            source="https_sensor",
+            action="read",
+            username=self.headers.get("X-User", "anonymous"),
+            source_ip=client_ip,
+            protocol="HTTPS" if is_ssl else "HTTP",
+            resource=f"{'https' if is_ssl else 'http'}://127.0.0.1:{server.port}{parsed_url.path}",
+            status="success",
+            metadata={"method": "GET", "path": parsed_url.path, "encrypted": is_ssl},
+        )
+        server.emit_event(event)
+
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.end_headers()
+        self.wfile.write(b'{"status":"active","sensor":"SFTM_HTTPS_Sensor"}')
 
 
 class HTTPSListener:
-    """HTTPS/TLS connection and transfer listener."""
+    """Real embedded HTTP/HTTPS telemetry server and connection listener."""
 
     def __init__(
         self,
-        config: Config,
-        db: Database,
-        logger: StructuredLogger,
+        config: Optional[Config] = None,
+        db: Optional[Database] = None,
+        logger: Optional[StructuredLogger] = None,
+        event_bus: Optional[EventBus] = None,
+        port: int = 8443,
+        use_tls: bool = False,
+        certfile: Optional[str] = None,
+        keyfile: Optional[str] = None,
         on_transfer: Optional[Callable] = None,
         on_alert: Optional[Callable] = None,
     ):
-        self.config = config
-        self.db = db
-        self.logger = logger
+        self.config = config or Config()
+        self.db = db or Database(self.config.database.path)
+        self.logger = logger or get_logger(self.config.log)
+        self.event_bus = event_bus
+        self.port = port
+        self.use_tls = use_tls
+        self.certfile = certfile
+        self.keyfile = keyfile
         self.on_transfer = on_transfer
         self.on_alert = on_alert
         self.running = False
-        self._session: Optional[requests.Session] = None
+        self._server: Optional[HTTPServer] = None
+        self._thread: Optional[threading.Thread] = None
 
-    async def start(self) -> None:
-        """Start the HTTPS monitor."""
-        if not self.config.https.enabled:
-            self.logger.info("HTTPS monitor is disabled")
-            return
+    def start_sync(self) -> None:
+        """Start HTTP/HTTPS server in background thread."""
+        self._server = HTTPServer(("127.0.0.1", self.port), _HTTPSTelemetryHandler)
+        self._server.sftm_listener = self  # Link back
 
-        if not requests:
-            self.logger.error("requests not installed, HTTPS monitoring disabled")
-            return
+        if self.use_tls and self.certfile and self.keyfile:
+            context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            context.load_cert_chain(certfile=self.certfile, keyfile=self.keyfile)
+            self._server.socket = context.wrap_socket(self._server.socket, server_side=True)
 
         self.running = True
-        self.logger.info(
-            "Starting HTTPS monitor",
-            ports=self.config.https.ports,
-        )
+        self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
+        self._thread.start()
 
+        if self.logger:
+            proto = "HTTPS" if self.use_tls else "HTTP"
+            self.logger.info(f"Real {proto} Telemetry Sensor listening on 127.0.0.1:{self.port}")
+
+    def emit_event(self, event: SecurityEvent) -> None:
+        """Persist and route captured event."""
+        event.validate(strict=False)
         try:
-            await self._monitor_connections()
-        except Exception as e:
-            self.logger.error(f"HTTPS monitor error: {e}")
-            self.running = False
-            raise
+            self.db.add_security_event(event)
+        except Exception:
+            pass
+        if self.event_bus:
+            self.event_bus.publish(event)
 
-    async def stop(self) -> None:
-        """Stop the HTTPS monitor."""
+    def stop(self) -> None:
+        """Stop HTTP/HTTPS telemetry server."""
         self.running = False
-        if self._session:
-            self._session.close()
-        self.logger.info("HTTPS monitor stopped")
-
-    async def _monitor_connections(self) -> None:
-        """Monitor HTTPS connections."""
-        self.logger.info("HTTPS monitor running in simulation mode")
-
-        while self.running:
-            await asyncio.sleep(5)
-
-    def log_transfer(
-        self,
-        url: str,
-        filename: str,
-        username: str,
-        file_size: int,
-        direction: str,
-        status: str,
-        filepath: str,
-        session_id: str,
-        content_type: str = "application/octet-stream",
-    ) -> None:
-        """Log a detected HTTPS file transfer."""
-        hash_value = self._calculate_hash(filepath) if Path(filepath).exists() else None
-
-        parsed = urlparse(url)
-        transfer_data = {
-            "protocol": "HTTPS",
-            "source_ip": parsed.hostname,
-            "destination_ip": None,
-            "username": username,
-            "filename": filename,
-            "filepath": filepath,
-            "file_size": file_size,
-            "direction": direction,
-            "status": status,
-            "session_id": session_id,
-            "encryption_status": "encrypted",
-            "hash_before": hash_value,
-            "hash_after": hash_value,
-        }
-
-        self.db.add_transfer(transfer_data)
-        self.logger.log_transfer(
-            protocol="HTTPS",
-            filename=filename,
-            username=username,
-            status=status,
-            url=url,
-            content_type=content_type,
-        )
-
-        if self.on_transfer:
-            self.on_transfer(transfer_data)
-
-    def _calculate_hash(self, filepath: str) -> Optional[str]:
-        """Calculate SHA-256 hash of a file."""
-        try:
-            sha256 = hashlib.sha256()
-            with open(filepath, "rb") as f:
-                for chunk in iter(lambda: f.read(8192), b""):
-                    sha256.update(chunk)
-            return sha256.hexdigest()
-        except Exception as e:
-            self.logger.error(f"Hash calculation failed: {e}", filepath=filepath)
-            return None
-
-    def detect_anomaly(self, anomaly_type: str, details: Dict[str, Any]) -> None:
-        """Detect and report an anomaly."""
-        severity = "medium"
-        if anomaly_type in ["self_signed_cert", "expired_cert", "weak_cipher"]:
-            severity = "high"
-        elif anomaly_type in ["large_file", "unusual_time"]:
-            severity = "low"
-        elif anomaly_type in ["cert_mismatch", "mixed_content"]:
-            severity = "high"
-        elif anomaly_type in ["malware_detected", "unauthorized_access"]:
-            severity = "critical"
-
-        alert_data = {
-            "severity": severity,
-            "category": anomaly_type,
-            "message": f"HTTPS anomaly detected: {anomaly_type}",
-            "protocol": "HTTPS",
-            **details,
-        }
-
-        self.db.add_alert(alert_data)
-        self.logger.log_alert(
-            severity=severity,
-            category=anomaly_type,
-            message=alert_data["message"],
-            **details,
-        )
-
-        if self.on_alert:
-            self.on_alert(alert_data)
-
-    def verify_certificate(self, url: str) -> Dict[str, Any]:
-        """Verify SSL certificate for a URL."""
-        try:
-            parsed = urlparse(url)
-            hostname = parsed.hostname
-            port = parsed.port or 443
-
-            context = ssl.create_default_context()
-            with context.wrap_socket(
-                ssl.socket(), server_hostname=hostname
-            ) as ssock:
-                ssock.settimeout(5)
-                ssock.connect((hostname, port))
-                cert = ssock.getpeercert()
-
-            return {
-                "valid": True,
-                "subject": cert.get("subject", {}),
-                "issuer": cert.get("issuer", {}),
-                "expiry": cert.get("notAfter"),
-            }
-        except ssl.SSLCertVerificationError as e:
-            return {"valid": False, "error": str(e)}
-        except Exception as e:
-            return {"valid": False, "error": str(e)}
-
-
-class HTTPSSession:
-    """Represents an active HTTPS file transfer session."""
-
-    def __init__(self, session_id: str, username: str, base_url: str):
-        self.session_id = session_id
-        self.username = username
-        self.base_url = base_url
-        self.start_time = datetime.now(timezone.utc)
-        self.transfers: list = []
-        self.active = True
-
-    def add_transfer(self, transfer: Dict) -> None:
-        self.transfers.append(transfer)
-
-    def end(self) -> None:
-        self.active = False
-        self.end_time = datetime.now(timezone.utc)
-
-    def duration_seconds(self) -> float:
-        end = getattr(self, "end_time", datetime.now(timezone.utc))
-        return (end - self.start_time).total_seconds()
-
-    def to_dict(self) -> Dict[str, Any]:
-        return {
-            "session_id": self.session_id,
-            "username": self.username,
-            "base_url": self.base_url,
-            "start_time": self.start_time.isoformat(),
-            "end_time": getattr(self, "end_time", None),
-            "transfer_count": len(self.transfers),
-            "duration_seconds": self.duration_seconds(),
-            "active": self.active,
-        }
+        if self._server:
+            try:
+                self._server.shutdown()
+                self._server.server_close()
+            except Exception:
+                pass
+        if self._thread:
+            self._thread.join(timeout=2.0)

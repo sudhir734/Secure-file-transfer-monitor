@@ -50,11 +50,13 @@ class AccessLogger:
         config: Config,
         db: Database,
         logger: StructuredLogger,
+        event_bus: Optional[Any] = None,
         on_alert: Optional[Callable] = None,
     ):
         self.config = config
         self.db = db
         self.logger = logger
+        self.event_bus = event_bus
         self.on_alert = on_alert
         self._sessions: Dict[str, UserSession] = {}
         self._user_actions: Dict[str, List[AccessEvent]] = defaultdict(list)
@@ -71,7 +73,8 @@ class AccessLogger:
         session_id: str,
         details: Optional[Dict[str, Any]] = None,
     ) -> None:
-        """Log an access control event."""
+        """Log an access control event and publish canonical SecurityEvent."""
+        from core.event_normalizer import EventNormalizer
         event = AccessEvent(
             timestamp=datetime.now(timezone.utc).isoformat(),
             event_type=event_type,
@@ -85,7 +88,17 @@ class AccessLogger:
             details=details or {},
         )
 
-        # Record to database
+        # 1. Normalize and publish canonical SecurityEvent
+        try:
+            sec_event = EventNormalizer.normalize_access_event(event)
+            sec_event.validate(strict=False)
+            self.db.add_security_event(sec_event)
+            if self.event_bus:
+                self.event_bus.publish(sec_event)
+        except Exception as e:
+            self.logger.error(f"Error normalizing access SecurityEvent: {e}")
+
+        # 2. Record to database
         self.db.add_access_log({
             "timestamp": event.timestamp,
             "event_type": event_type,

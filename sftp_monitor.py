@@ -30,6 +30,17 @@ from core.event_normalizer import EventNormalizer
 from core.event_bus import EventBus
 
 
+# Explicit Event Constants adhering to Phase 14
+SFTP_AUTH_SUCCESS = "sftp.authentication.success"
+SFTP_AUTH_FAILURE = "sftp.authentication.failure"
+SFTP_SESSION_START = "sftp.session.start"
+SFTP_SESSION_END = "sftp.session.end"
+SFTP_FILE_UPLOAD = "sftp.file.upload"
+SFTP_FILE_DOWNLOAD = "sftp.file.download"
+SFTP_FILE_MODIFY = "sftp.file.modify"
+SFTP_FILE_DELETE = "sftp.file.delete"
+
+
 class _SFTPServerInterface(paramiko.ServerInterface if paramiko else object):
     """Paramiko SSH Server Interface for SFTP authentication telemetry."""
 
@@ -37,6 +48,13 @@ class _SFTPServerInterface(paramiko.ServerInterface if paramiko else object):
         self.sensor_callback = sensor_callback
         self.source_ip = source_ip
         self.authenticated_user: Optional[str] = None
+        self.session_id = f"sftp_{uuid.uuid4().hex[:8]}"
+
+    def get_allowed_auths(self, username: str) -> str:
+        return "password"
+
+    def check_auth_none(self, username: str) -> int:
+        return paramiko.AUTH_FAILED
 
     def check_channel_request(self, kind: str, chanid: int) -> int:
         if kind == "session":
@@ -44,8 +62,6 @@ class _SFTPServerInterface(paramiko.ServerInterface if paramiko else object):
         return paramiko.OPEN_FAILED_ADMINISTRATIVELY_PROHIBITED
 
     def check_auth_password(self, username: str, password: str) -> int:
-        # For testing/demo telemetry: accept valid credentials (e.g. user/password or admin/admin)
-        # Any other password is an auth failure telemetry event
         valid_creds = {
             "admin": "admin",
             "sftpuser": "sftpuser",
@@ -54,17 +70,24 @@ class _SFTPServerInterface(paramiko.ServerInterface if paramiko else object):
         }
         
         is_success = username in valid_creds and valid_creds[username] == password
+        event_type = SFTP_AUTH_SUCCESS if is_success else SFTP_AUTH_FAILURE
         event_data = {
             "timestamp": datetime.now(timezone.utc).isoformat(),
             "protocol": "SFTP",
-            "event_type": "auth_success" if is_success else "auth_failure",
-            "action": "login",
+            "event_type": event_type,
+            "action": "login" if is_success else "login_failed",
             "username": username,
             "source_ip": self.source_ip,
+            "session_id": self.session_id,
             "status": "success" if is_success else "auth_failed",
             "result": "success" if is_success else "failure",
             "severity": "low" if is_success else "high",
             "resource": f"sftp://{self.source_ip}",
+            "metadata": {
+                "ssh_version": "SSH-2.0-Paramiko",
+                "auth_method": "password",
+                "session_id": self.session_id,
+            }
         }
         self.sensor_callback(event_data)
 
@@ -75,6 +98,12 @@ class _SFTPServerInterface(paramiko.ServerInterface if paramiko else object):
 
     def check_channel_subsystem_request(self, channel, name: str) -> bool:
         return name == "sftp"
+
+    def check_channel_pty_request(self, channel, term, width, height, pixelwidth, pixelheight, modes) -> bool:
+        return True
+
+    def check_channel_shell_request(self, channel) -> bool:
+        return True
 
 
 class _SFTPHandle(paramiko.SFTPHandle if paramiko else object):
@@ -130,7 +159,7 @@ class _SFTPHandle(paramiko.SFTPHandle if paramiko else object):
         event_data = {
             "timestamp": datetime.now(timezone.utc).isoformat(),
             "protocol": "SFTP",
-            "event_type": "file_transfer",
+            "event_type": SFTP_FILE_UPLOAD,
             "action": "upload",
             "filename": self.filename,
             "filepath": self.filepath,
@@ -141,6 +170,11 @@ class _SFTPHandle(paramiko.SFTPHandle if paramiko else object):
             "username": self.username,
             "source_ip": self.source_ip,
             "hash_after": self.hasher.hexdigest(),
+            "metadata": {
+                "ssh_version": "SSH-2.0-Paramiko",
+                "auth_method": "password",
+                "encryption": "aes128-ctr",
+            },
         }
         self.sensor_callback(event_data)
         return paramiko.SFTP_OK
@@ -282,9 +316,8 @@ class SFTPListener:
                 def _handle_client():
                     try:
                         transport.start_server(server=server)
-                        chan = transport.accept(20)
                         while self.running and transport.is_active():
-                            time.sleep(0.5)
+                            time.sleep(0.05)
                     except Exception:
                         pass
                     finally:

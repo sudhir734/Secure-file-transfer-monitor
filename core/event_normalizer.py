@@ -214,16 +214,25 @@ class EventNormalizer:
     # The normalizer methods below provide a forward-compatible contract without faking live packet capture.
 
     @classmethod
+    def normalize_transfer_event(cls, raw: Dict[str, Any]) -> SecurityEvent:
+        """
+        Normalize a transfer/socket event from SFTP, FTP, or HTTPS.
+        """
+        proto = str(raw.get("protocol", "SFTP")).upper()
+        if proto == "FTP" or proto == "FTPS":
+            return cls.normalize_ftp_event(raw)
+        elif proto == "HTTPS" or proto == "HTTP":
+            return cls.normalize_https_event(raw)
+        return cls.normalize_sftp_event(raw)
+
+    @classmethod
     def normalize_sftp_event(cls, raw: Dict[str, Any]) -> SecurityEvent:
-        """
-        Normalize an SFTP transfer event.
-        (Note: SFTP listener currently operates in simulation mode).
-        """
+        """Normalize an SFTP event."""
         return SecurityEvent(
             timestamp=raw.get("timestamp") or datetime.now(timezone.utc).isoformat(),
-            event_type="file_transfer",
-            source="sftp_listener",
-            action=raw.get("direction", "transfer"),
+            event_type=raw.get("event_type", "file_transfer"),
+            source=raw.get("source", "sftp_listener"),
+            action=raw.get("action") or raw.get("direction", "transfer"),
             username=raw.get("username"),
             source_ip=raw.get("source_ip"),
             protocol="SFTP",
@@ -236,21 +245,20 @@ class EventNormalizer:
             result=raw.get("result", "success"),
             hash_before=raw.get("hash_before"),
             hash_after=raw.get("hash_after"),
+            resource=raw.get("resource") or raw.get("filepath") or raw.get("filename") or f"sftp://{raw.get('source_ip', '127.0.0.1')}",
+            severity=raw.get("severity"),
             metadata=dict(raw.get("metadata", {})),
         )
 
     @classmethod
     def normalize_ftp_event(cls, raw: Dict[str, Any]) -> SecurityEvent:
-        """
-        Normalize an FTP/FTPS transfer event.
-        (Note: FTP listener currently operates in simulation mode).
-        """
+        """Normalize an FTP/FTPS event."""
         protocol = raw.get("protocol", "FTP")
         return SecurityEvent(
             timestamp=raw.get("timestamp") or datetime.now(timezone.utc).isoformat(),
-            event_type="file_transfer",
-            source="ftp_listener",
-            action=raw.get("direction", "transfer"),
+            event_type=raw.get("event_type", "file_transfer"),
+            source=raw.get("source", "ftp_listener"),
+            action=raw.get("action") or raw.get("direction", "transfer"),
             username=raw.get("username"),
             source_ip=raw.get("source_ip"),
             protocol=protocol,
@@ -263,6 +271,8 @@ class EventNormalizer:
             result=raw.get("result", "success"),
             hash_before=raw.get("hash_before"),
             hash_after=raw.get("hash_after"),
+            resource=raw.get("resource") or raw.get("filepath") or raw.get("filename") or f"ftp://{raw.get('source_ip', '127.0.0.1')}",
+            severity=raw.get("severity"),
             metadata={
                 "encryption_status": raw.get("encryption_status", "plaintext" if protocol == "FTP" else "encrypted"),
                 **dict(raw.get("metadata", {})),
@@ -271,19 +281,16 @@ class EventNormalizer:
 
     @classmethod
     def normalize_https_event(cls, raw: Dict[str, Any]) -> SecurityEvent:
-        """
-        Normalize an HTTPS file transfer event.
-        (Note: HTTPS listener currently operates in simulation mode).
-        """
+        """Normalize an HTTPS event."""
         return SecurityEvent(
             timestamp=raw.get("timestamp") or datetime.now(timezone.utc).isoformat(),
-            event_type="file_transfer",
-            source="https_listener",
-            action=raw.get("direction", "download"),
+            event_type=raw.get("event_type", "file_transfer"),
+            source=raw.get("source", "https_listener"),
+            action=raw.get("action") or raw.get("direction", "download"),
             username=raw.get("username"),
             source_ip=raw.get("source_ip"),
             destination_ip=raw.get("destination_ip"),
-            protocol="HTTPS",
+            protocol=raw.get("protocol", "HTTPS"),
             session_id=raw.get("session_id"),
             filename=raw.get("filename"),
             filepath=raw.get("filepath"),
@@ -293,6 +300,8 @@ class EventNormalizer:
             result=raw.get("result", "success"),
             hash_before=raw.get("hash_before"),
             hash_after=raw.get("hash_after"),
+            resource=raw.get("resource") or raw.get("filepath") or raw.get("filename") or f"https://{raw.get('destination_ip') or raw.get('source_ip', '127.0.0.1')}",
+            severity=raw.get("severity"),
             metadata={
                 "url": raw.get("url"),
                 "content_type": raw.get("content_type"),

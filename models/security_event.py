@@ -5,6 +5,7 @@ Provides a normalized event schema and serialization for all telemetry sources.
 
 from dataclasses import dataclass, field, asdict
 from datetime import datetime, timezone
+import hashlib
 import json
 from typing import Optional, Dict, Any
 import uuid
@@ -49,29 +50,58 @@ class SecurityEvent:
 
     def __post_init__(self):
         """Perform initial sanitization and validation on creation."""
-        # Ensure event_id is generated if None or empty
+        # 1. Ensure event_id is generated if None or empty
         if not self.event_id:
             self.event_id = str(uuid.uuid4())
         
-        # Ensure timestamp is set if None or empty
+        # 2. Ensure timestamp is set if None or empty
         if not self.timestamp:
             self.timestamp = datetime.now(timezone.utc).isoformat()
             
-        # Ensure protocol has default
+        # 3. Ensure protocol has default
         if not self.protocol:
-            self.protocol = "local"
+            self.protocol = "LOCAL_FS" if self.source == "filesystem" else "local"
             
-        # Ensure status has default
+        # 4. Ensure username has default
+        if not self.username:
+            self.username = "unknown"
+
+        # 5. Ensure source_ip has default
+        if not self.source_ip:
+            self.source_ip = "127.0.0.1"
+
+        # 6. Ensure resource has default
+        if not self.resource:
+            self.resource = self.filepath or self.filename or f"{self.protocol}://{self.source_ip}"
+
+        # 7. Ensure status has default
         if not self.status:
             self.status = "detected"
             
-        # Ensure metadata is a dict
+        # 8. Ensure metadata is a dict
         if self.metadata is None:
             self.metadata = {}
 
+    @property
+    def user(self) -> str:
+        """Alias for username adhering to Phase 1 mandatory schema."""
+        return self.username or "unknown"
+
+    @user.setter
+    def user(self, val: Optional[str]) -> None:
+        self.username = val or "unknown"
+
+    def compute_fingerprint(self) -> str:
+        """
+        Compute idempotent event fingerprint: SHA256(timestamp || source || event_type || resource || username || session_id)
+        """
+        raw = f"{self.timestamp}:{self.source}:{self.event_type}:{self.resource or ''}:{self.username or ''}:{self.session_id or ''}"
+        return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
     def validate(self, strict: bool = True) -> bool:
         """
-        Validate the event structure.
+        Validate the event structure against Phase 1 mandatory fields:
+        [event_id, timestamp, source, event_type, user/username, source_ip, resource, action, metadata]
         
         Args:
             strict: If True, raises SecurityEventValidationError on failure.
@@ -94,8 +124,17 @@ class SecurityEvent:
         if not self.action or not isinstance(self.action, str):
             errors.append("action must be a non-empty string")
 
-        if not self.protocol or not isinstance(self.protocol, str):
-            errors.append("protocol must be a non-empty string")
+        if not self.username or not isinstance(self.username, str):
+            errors.append("username must be a non-empty string")
+
+        if not self.source_ip or not isinstance(self.source_ip, str):
+            errors.append("source_ip must be a non-empty string")
+
+        if not self.resource or not isinstance(self.resource, str):
+            errors.append("resource must be a non-empty string")
+
+        if not isinstance(self.metadata, dict):
+            errors.append("metadata must be a dictionary")
 
         if self.file_size is not None:
             if not isinstance(self.file_size, int) or self.file_size < 0:

@@ -90,6 +90,28 @@ class StructuredLogger:
         error_handler.setFormatter(JSONFormatter())
         self.logger.addHandler(error_handler)
 
+        # Separate file for security telemetry events
+        sec_file = log_path / "security_events.log"
+        sec_handler = RotatingFileHandler(
+            sec_file,
+            maxBytes=self.config.max_size_mb * 1024 * 1024,
+            backupCount=self.config.backup_count,
+        )
+        sec_handler.setLevel(logging.INFO)
+        sec_handler.setFormatter(JSONFormatter())
+        self.logger.addHandler(sec_handler)
+
+        # Separate file for audit integrity trail
+        audit_file = log_path / "audit.log"
+        audit_handler = RotatingFileHandler(
+            audit_file,
+            maxBytes=self.config.max_size_mb * 1024 * 1024,
+            backupCount=self.config.backup_count,
+        )
+        audit_handler.setLevel(logging.INFO)
+        audit_handler.setFormatter(JSONFormatter())
+        self.logger.addHandler(audit_handler)
+
     def _log(
         self,
         level: int,

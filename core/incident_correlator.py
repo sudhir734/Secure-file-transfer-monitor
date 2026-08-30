@@ -49,6 +49,11 @@ class IncidentCorrelator:
             if callback not in self._callbacks:
                 self._callbacks.append(callback)
 
+    def get_active_incidents(self) -> List[str]:
+        """Return list of active correlated incident IDs."""
+        with self._lock:
+            return list(self._active_incident_map.values())
+
     @staticmethod
     def _parse_event_time(ts: Optional[Union[str, datetime, float, int]]) -> float:
         """Parse event timestamp into epoch seconds (UTC)."""
@@ -126,42 +131,100 @@ class IncidentCorrelator:
         )
         return self.process_event(event, detection=detection)
 
+    @staticmethod
+    def compute_correlation_score(event_a: SecurityEvent, event_b: SecurityEvent) -> int:
+        """
+        Calculates correlation score between two security events based on multi-dimensional evidence:
+        - Same Session: +50
+        - Same User: +25
+        - Same Source IP: +20
+        - Same Resource: +15
+        - Within 10 minutes: +20
+        """
+        score = 0
+        if event_a.session_id and event_b.session_id and event_a.session_id == event_b.session_id:
+            score += 50
+        if event_a.username and event_b.username and event_a.username == event_b.username:
+            score += 25
+        if event_a.source_ip and event_b.source_ip and event_a.source_ip == event_b.source_ip:
+            score += 20
+        if (event_a.filename and event_b.filename and event_a.filename == event_b.filename) or \
+           (event_a.filepath and event_b.filepath and event_a.filepath == event_b.filepath):
+            score += 15
+        
+        # Check temporal proximity (within 10 minutes / 600s)
+        try:
+            t_a = IncidentCorrelator._parse_event_time(event_a.timestamp)
+            t_b = IncidentCorrelator._parse_event_time(event_b.timestamp)
+            if abs(t_a - t_b) <= 600:
+                score += 20
+        except Exception:
+            pass
+
+        return score
+
     def _evaluate_kill_chain(
         self,
         entity_key: str,
         history: List[Tuple[float, SecurityEvent, Optional[Detection]]],
     ) -> Optional[Incident]:
-        """Evaluate if history contains multi-stage attack patterns."""
+        """Evaluate if history contains multi-stage attack patterns and correlate using evidence scores."""
         events = [e for (_, e, _) in history]
         detections = [d for (_, _, d) in history if d is not None]
 
-        # Stages checklist
-        has_auth_or_login = any(e.action in ["login", "authenticate"] or "login" in e.event_type for e in events)
-        has_discovery_or_restricted = any(
-            (d is not None and d.rule_id == "SFTM-PATH-001") or e.action in ["read", "scan"] or (e.filepath and ".env" in e.filepath)
+        # Stage classification
+        has_failed_login = any(e.event_type in ["auth_failure", "auth_failed"] or e.status == "auth_failed" or (d and d.rule_id == "SFTM-AUTH-001") for (_, e, d) in history)
+        has_success_login = any(e.event_type in ["auth_success", "access_login"] or e.action == "login" for (_, e, _) in history)
+        has_restricted_discovery = any(
+            (d is not None and d.rule_id == "SFTM-PATH-001") or 
+            (e.filepath and any(p in e.filepath for p in [".env", "sensitive", "shadow", "id_rsa"]))
+            for (_, e, d) in history
+        )
+        has_archive_staging = any(
+            e.filename and any(e.filename.endswith(ext) for ext in [".zip", ".tar", ".gz", ".7z", ".rar"])
+            for (_, e, _) in history
+        )
+        has_large_transfer = any(
+            (d is not None and d.rule_id == "SFTM-EXFIL-001") or 
+            (e.action in ["upload", "transfer"] and (e.file_size and e.file_size >= 10 * 1024 * 1024))
             for (_, e, d) in history
         )
         has_tampering = any(
             (d is not None and d.rule_id == "SFTM-INT-001") or (e.event_type == "integrity_check" and e.result == "failure")
             for (_, e, d) in history
         )
-        has_exfiltration = any(
-            (d is not None and d.rule_id == "SFTM-EXFIL-001") or (e.action in ["upload", "transfer"] and (e.destination_ip or (e.file_size and e.file_size > 10 * 1024 * 1024)))
-            for (_, e, d) in history
-        )
-        has_intel_tool = any(d.rule_id == "SFTM-INTEL-001" for d in detections)
 
+        # Pattern 1: Potential Data Exfiltration Kill Chain (Sensitive Discovery + Archive/Staging + Exfiltration)
+        if has_restricted_discovery and (has_archive_staging or has_large_transfer):
+            return self._build_incident(
+                entity_key, history,
+                title="Potential Multi-Stage Data Exfiltration",
+                forced_severity="critical",
+                forced_risk=95,
+                confidence=92.0
+            )
+
+        # Pattern 2: Suspicious Account Access / Brute Force Escalation (Failed Logins + Success)
+        if has_failed_login and has_success_login:
+            return self._build_incident(
+                entity_key, history,
+                title="Suspicious Account Takeover and Unauthorized Access",
+                forced_severity="high",
+                forced_risk=85,
+                confidence=88.0
+            )
+
+        # Multi-stage threshold
         stage_count = sum([
-            1 if has_auth_or_login else 0,
-            1 if has_discovery_or_restricted else 0,
-            1 if has_intel_tool else 0,
+            1 if (has_failed_login or has_success_login) else 0,
+            1 if has_restricted_discovery else 0,
+            1 if has_archive_staging else 0,
+            1 if has_large_transfer else 0,
             1 if has_tampering else 0,
-            1 if has_exfiltration else 0,
             1 if len(detections) >= 2 else 0,
         ])
 
-        # If 2 or more distinct stages or 2+ detections observed for the entity, generate an Incident
-        if stage_count >= 2 or len(detections) >= 2:
+        if stage_count >= 2 or len(detections) >= 1:
             return self._build_incident(entity_key, history)
 
         return None
@@ -170,6 +233,10 @@ class IncidentCorrelator:
         self,
         entity_key: str,
         history: List[Tuple[float, SecurityEvent, Optional[Detection]]],
+        title: Optional[str] = None,
+        forced_severity: Optional[str] = None,
+        forced_risk: Optional[int] = None,
+        confidence: float = 85.0,
     ) -> Incident:
         """Reconstruct chronological timeline and compile forensic evidence."""
         with self._lock:
@@ -182,8 +249,8 @@ class IncidentCorrelator:
         rules_triggered = set()
         tactics = set()
         techniques = set()
-        highest_severity = "medium"
-        base_risk = 70
+        highest_severity = forced_severity or "medium"
+        base_risk = forced_risk or 70
 
         severity_rank = {"low": 1, "medium": 2, "high": 3, "critical": 4}
 
@@ -216,7 +283,7 @@ class IncidentCorrelator:
                     tactics.add(detection.mitre_tactic)
                 if detection.mitre_technique:
                     techniques.add(detection.mitre_technique)
-                if severity_rank.get(detection.severity, 0) > severity_rank.get(highest_severity, 0):
+                if not forced_severity and severity_rank.get(detection.severity, 0) > severity_rank.get(highest_severity, 0):
                     highest_severity = detection.severity
                 base_risk = max(base_risk, detection.risk_score)
 

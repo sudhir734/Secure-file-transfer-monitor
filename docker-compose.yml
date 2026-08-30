@@ -1,0 +1,47 @@
+version: '3.8'
+
+services:
+  sftm-core:
+    build: .
+    container_name: sftm-core
+    restart: unless-stopped
+    ports:
+      - "8080:8080"   # REST API & SOC Dashboard
+      - "2222:2222"   # SFTP Listener
+      - "2121:2121"   # FTP Listener
+      - "8443:8443"   # HTTPS Listener
+    environment:
+      - DATABASE_TYPE=sqlite
+      - DATABASE_PATH=/app/data/monitor.db
+      - LOG_LEVEL=INFO
+      - LOG_PATH=/app/logs
+      - SFTP_PORT=2222
+      - FTP_PORT=2121
+    volumes:
+      - ./data:/app/data
+      - ./logs:/app/logs
+    healthcheck:
+      test: ["CMD", "python", "scripts/health_check.py"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  # Optional PostgreSQL backend for enterprise >1000 EPS deployment
+  postgres-db:
+    image: postgres:16-alpine
+    container_name: sftm-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: sftm_db
+      POSTGRES_USER: sftm_user
+      POSTGRES_PASSWORD: sftm_secure_password
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./scripts/init_postgres.sql:/docker-entrypoint-initdb.d/init.sql
+    profiles:
+      - enterprise
+
+volumes:
+  pgdata:

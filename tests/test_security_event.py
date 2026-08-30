@@ -40,7 +40,7 @@ class TestSecurityEvent(unittest.TestCase):
         """Test valid event passes validation."""
         event = SecurityEvent(
             event_id=str(uuid.uuid4()),
-            timestamp=datetime.utcnow().isoformat(),
+            timestamp=datetime.now(timezone.utc).isoformat(),
             event_type="file_modified",
             source="filesystem",
             action="modify",
@@ -129,7 +129,7 @@ class TestSecurityEvent(unittest.TestCase):
         """Verify unmapped dictionary keys are safely absorbed into metadata."""
         raw = {
             "event_id": str(uuid.uuid4()),
-            "timestamp": datetime.utcnow().isoformat(),
+            "timestamp": datetime.now(timezone.utc).isoformat(),
             "event_type": "custom_scan",
             "source": "scanner",
             "action": "scan",

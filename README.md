@@ -1,246 +1,155 @@
 # Secure File Transfer Monitor (SFTM)
 
-A comprehensive monitoring system for secure file transfers across multiple protocols (SFTP, FTP/FTPS, HTTPS/TLS) with real-time security auditing, access logging, and file integrity verification.
+[![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-blue.svg)](https://www.python.org/downloads/)
+[![Architecture](https://img.shields.io/badge/Architecture-Event--Driven-green.svg)](docs/ARCHITECTURE.md)
+[![MITRE ATT&CK](https://img.shields.io/badge/MITRE%20ATT%26CK-100%25%20Empirical-purple.svg)](docs/DETECTION_CATALOG.md)
+[![Forensics](https://img.shields.io/badge/Forensic%20Integrity-SHA256%20Chain-orange.svg)](docs/CERTIFICATION_REPORT.md)
+[![Certification](https://img.shields.io/badge/Status-CERT--001%20PASSED-success.svg)](docs/CERTIFICATION_REPORT.md)
 
-## Project Overview
-This project focuses on developing a Secure File Transfer Monitoring System designed to ensure data confidentiality and track file movement across a system or network.
+A production-grade, event-driven security monitoring and behavioral detection platform designed to track, audit, and secure multi-protocol file movement (**SFTP, FTPS, HTTPS, Filesystem**) against insider threats, data exfiltration, credential abuse, and unauthorized tampering.
 
-File transfers—both internal and external—pose significant risks including data leakage, unauthorized access, malware distribution, and insider misuse.
+---
 
-This monitoring system provides:
-• File integrity verification
+## 📑 Project Documentation Index
 
-## Key Objectives
-• **Local File System Audit**: Real-time monitoring for local file creation, modification, deletion, and movement with process/user tracking.
-• **Unified Event Architecture**: Canonical `SecurityEvent` normalization and decoupled `EventBus` routing.
-• **Multi-Protocol Simulation**: Stubs and normalization interfaces for SFTP, FTP, and HTTPS transfers.
-• **Threat Intelligence**: Built-in rules to detect hacking tools, suspicious scripts, and exfiltration patterns.
-• **Integrity Verification**: Automatic SHA-256 hashing to detect file tampering.
-• **Compliance Reporting**: Generation of security audit reports for forensic analysis.
+- 🏛️ **[System Architecture & Data Flows](docs/ARCHITECTURE.md)**: Detailed component breakdown, event pipeline, and threading models.
+- 🎯 **[Continuous Detection Catalog](docs/DETECTION_CATALOG.md)**: Formal detection engineering contracts for all MITRE ATT&CK rules.
+- 📊 **[Implementation Status & Reality Audit](docs/IMPLEMENTATION_STATUS.md)**: Component-by-component reality audit with empirical proof.
+- ⚡ **[Performance & Capacity Benchmark](docs/PERFORMANCE_RESULTS.md)**: EPS throughput, latency percentiles (P50/P90/P95/P99), and resource profiles.
+- 🏆 **[End-to-End Security Certification](docs/CERTIFICATION_REPORT.md)**: Official CERT-001 10-stage end-to-end certification report.
+- 🚀 **[Deployment & Operations Guide](docs/DEPLOYMENT.md)**: Bare metal, virtual machines, and Docker Compose deployment instructions.
+- 🔍 **[Independent Code & Security Review](docs/CODE_REVIEW.md)**: Security findings, input validation, and threat model analysis.
+- 🔒 **[Threat Model & Trust Boundaries](THREAT_MODEL.md)**: Threat surfaces, adversary attack vectors, and mitigations.
 
-> [!NOTE]
-> **Protocol Monitoring Status**: Local file system monitoring is fully active via real OS hooks. SFTP, FTP, and HTTPS listener modules currently operate in simulation/demo mode for development and testing.
+---
 
-## Core Features
-1. **🛡️ File System Monitoring**: Real-time detection with user/process tracking and canonical `SecurityEvent` emission.
-2. **🔄 Unified Event Pipeline**: Centralized `EventBus` and `EventNormalizer` standardizing telemetry across all sensors.
-3. **🚨 Advanced Alerting Engine**: Rules-based detection for restricted paths, rapid transfers, and threat intel matches.
-4. **📊 Professional Reporting**: Automated markdown report generation with risk scoring and protocol stats.
-
-## System Architecture
+## 🏗️ End-to-End Security Architecture
 
 ```mermaid
 graph TD
-    FS[File System Monitor] -->|Raw Event| EN[Event Normalizer]
-    SFTP[SFTP Listener (Sim)] -.->|Raw Event| EN
-    FTP[FTP Listener (Sim)] -.->|Raw Event| EN
-    HTTPS[HTTPS Listener (Sim)] -.->|Raw Event| EN
-    Access[Access Logger] -->|Raw Event| EN
-    Integrity[Integrity Checker] -->|Raw Event| EN
-    Encryption[Encryption Auditor] -->|Raw Event| EN
+    subgraph MultiProtocolSensors ["Multi-Protocol Telemetry Sensors"]
+        FS[Filesystem Watchdog Sensor]
+        SFTP[Embedded Paramiko SFTP Listener :2222]
+        FTP[FTPS Protocol Listener :2121]
+        HTTPS[HTTPS TLS Web Transfer :8443]
+    end
+
+    subgraph NormalizationPipeline ["Event Pipeline & Resilience"]
+        EN[EventNormalizer]
+        DLQ[DeadLetterStore]
+        REQ[ResilientEventQueue]
+        FAC[ForensicAuditChain SHA-256]
+    end
+
+    subgraph AnalyticalEngine ["Detection & Correlation Engine"]
+        DE[SlidingWindow DetectionEngine]
+        DLP[ContentInspector / Luhn DLP]
+        TI[ThreatIntelligence Feeds]
+        UEBA[UEBA Baseline Engine]
+        IC[Behavioral IncidentCorrelator]
+    end
+
+    subgraph ForensicsAndOperations ["Operations, Forensics & SIEM"]
+        DB[(SQLite / PostgreSQL Store)]
+        TH[SOC ThreatHunting Engine]
+        SIEM[SiemForwarder CEF / Syslog]
+        DASH[SOC Web Dashboard / CLI]
+    end
+
+    FS -->|Raw Event| EN
+    SFTP -->|Socket Telemetry| EN
+    FTP -->|Socket Telemetry| EN
+    HTTPS -->|TLS Proxy Event| EN
+
+    EN -->|Malformed Payload| DLQ
+    EN -->|Canonical SecurityEvent| REQ
+    REQ --> FAC
+    FAC --> DB
+    FAC --> DE
+
+    DE --> DLP
+    DE --> TI
+    DE --> UEBA
+    DE -->|Triggered Detection| IC
     
-    EN -->|Canonical SecurityEvent| Bus[In-Process EventBus]
-    
-    Bus -->|Pub/Sub| AE[Alert Engine]
-    Bus -->|Direct DB Store| DB[(SQLite DB: security_events)]
-    
-    AE --> DB_Alerts[(SQLite DB: alerts)]
-    AE --> Logger[Structured Logger]
-    AE --> Notify[Notifications]
-    
-    DB --> Dashboard[CLI Dashboard]
-    DB --> RG[Report Generator]
-    RG --> Audit[Audit Reports]
+    IC -->|Multi-Stage Incident| DB
+    IC --> SIEM
+    DB --> TH
+    DB --> DASH
 ```
 
-## Practical Motivation
-Organizations face constant threats involving unauthorized file uploads/downloads, data theft, and malicious file tampering.
+---
 
-Examples include:
-• Employees copying sensitive data outside the organization
-• Malware modifying or replacing files
-• Unauthorized transfers via USB, network shares, or cloud sync tools
+## 🚀 Quick Start & CLI Operations
 
-A monitoring system helps detect:
-• Suspicious file transfers
-• Unauthorized data movement
-• Integrity violations
-• Potential exfiltration attempts
+### 1. Installation
+```bash
+# Clone the repository
+git clone https://github.com/sudhir734/Secure-file-transfer-monitor-main.git
+cd Secure-file-transfer-monitor-main
 
+# Run automated setup
+python scripts/health_check.py
+```
 
-## Features
+### 2. Operational CLI Commands
 
-- **Multi-Protocol Support**: Monitor SFTP, FTP/FTPS, and HTTPS file transfers
-- **Encryption Auditing**: Verify TLS/SSL certificate validity and cipher strength
-- **Access Control Logging**: Track user identities, source IPs, and permissions
-- **File Integrity Checks**: SHA-256 hash verification for transferred files
-- **Real-Time Alerts**: Anomaly detection with configurable severity levels
-- **CLI Dashboard**: Real-time terminal monitoring using Rich library
-- **Structured Logging**: JSON format logs with rotation
+| Command | Purpose |
+|:---|:---|
+| **`python main.py start`** | Start live multi-protocol listeners, filesystem sensor, and detection engine. |
+| **`python main.py purple-lab`** | Run the complete **10-Step Master Purple Team Defense Lifecycle**. |
+| **`python main.py emulate`** | Execute the **8 Adversary Emulation Scenarios** (`SCN-001` - `SCN-008`) and render MITRE coverage matrix. |
+| **`python main.py benchmark`** | Run the calibrated **Throughput, Latency & Capacity Benchmark** (500 events). |
+| **`python main.py health`** | Verify **Collector Heartbeats & Pipeline Loss Rate** ($0.00\%$ loss). |
+| **`python main.py tamper-check`** | Run **SHA-256 Artifact Integrity Baseline Check** on rules and config. |
+| **`python main.py dashboard`** | Launch the interactive **CLI Terminal SOC Dashboard**. |
+| **`python scripts/run_certification.py`** | Execute the full **CERT-001 Security Certification Suite**. |
 
-## Installation
+---
+
+## 🛡️ MITRE ATT&CK Detection Matrix (Empirically Validated)
+
+| Rule ID | MITRE Technique | Technique Name | Telemetry Source | Empirical Status |
+|:---|:---:|:---|:---|:---:|
+| **`SFTM-EXFIL-001`** | `T1048.003` | Exfiltration Over Alternative Protocol | SFTP / FTP / HTTPS | 🟢 **PASS** |
+| **`SFTM-AUTH-001`** | `T1110.001` | Password Guessing / Brute Force | SFTP / FTP / HTTPS | 🟢 **PASS** |
+| **`SFTM-PATH-001`** | `T1083` | File and Directory Discovery | Filesystem / Transfer | 🟢 **PASS** |
+| **`SFTM-DLP-001`** | `T1552` | Unsecured Credentials (Secrets / PCI) | Content Inspector (Luhn) | 🟢 **PASS** |
+| **`SFTM-ARCH-001`** | `T1560.001` | Archive via Utility (Staging) | Filesystem / Transfer | 🟢 **PASS** |
+| **`SFTM-INTEL-001`** | `T1204` | Malicious File Execution | Threat Intel Feeds | 🟢 **PASS** |
+| **`SFTM-TIME-001`** | `T1078` | Valid Accounts (After-Hours Anomaly) | Event Timestamp | 🟢 **PASS** |
+| **`SFTM-INTEG-001`** | `T1565.001` | Stored Data Manipulation | Integrity Checker | 🟢 **PASS** |
+| **`SFTM-TLS-001`** | `T1040` | Network Sniffing (Weak TLS / Ciphers)| TLS Handshake Auditor | 🟢 **PASS** |
+
+---
+
+## 🧪 Comprehensive Automated Test Suites
+
+SFTM maintains an exhaustive suite of **48 automated unit, integration, and regression test suites**:
 
 ```bash
-cd secure-file-transfer-monitor
-pip install -r requirements.txt
+# Run complete test suite
+python -m unittest discover tests/
 ```
 
-## Configuration
+Key verification test suites:
+- `tests/test_phase10_forensic_chain.py`: Cryptographic SHA-256 hash continuity proof.
+- `tests/test_phase12_ftp_real_telemetry.py`: Live FTPS listener telemetry ingestion.
+- `tests/test_phase13_https_real_telemetry.py`: Live HTTPS multipart file upload auditing.
+- `tests/test_phase14_sftp_ssh_telemetry.py`: Live Paramiko SSH/SFTP socket telemetry.
+- `tests/test_phase16_detection_regression.py`: Positive, negative, and boundary detection tests.
+- `tests/test_phase20_threat_hunting.py`: Universal multi-field search and timeline hunting.
+- `tests/test_phase22_adversary_emulation.py`: 8 adversary emulation attack scenarios.
+- `tests/test_phase23_resilience_failure.py`: Bounded queues, dead-letters, backpressure, lock retries.
+- `tests/test_phase24_benchmark.py`: EPS throughput and P50/P90/P95/P99 latency distribution.
+- `tests/test_phase25_purple_lab.py`: 10-step full security defense lifecycle.
+- `tests/test_phase29_certification.py`: CERT-001 end-to-end security certification.
 
-Copy the example environment file and customize:
+---
 
-```bash
-cp .env.example .env
-```
+## 🔒 Security & Forensic Guarantees
 
-### Configuration Options
-
-| Setting | Description | Default |
-|---------|-------------|---------|
-| `DB_PATH` | SQLite database path | `./data/monitor.db` |
-| `LOG_LEVEL` | Logging level | `INFO` |
-| `LOG_PATH` | Log directory | `./logs` |
-| `SFTP_HOST` | SFTP server host | `localhost` |
-| `SFTP_PORT` | SFTP server port | `22` |
-| `FTP_HOST` | FTP server host | `localhost` |
-| `FTP_PORT` | FTP server port | `21` |
-| `HTTPS_MONITOR_ENABLED` | Enable HTTPS monitoring | `true` |
-| `HTTPS_PORTS` | HTTPS ports to monitor | `443,8443` |
-| `ALERT_THRESHOLD` | Alert severity threshold | `medium` |
-
-## Usage
-
-### Start Monitoring
-
-```bash
-python main.py start
-```
-
-### Run Dashboard
-
-```bash
-python main.py dashboard
-```
-
-### View Status
-
-```bash
-python main.py status
-```
-
-### View Alerts
-
-```bash
-python main.py alerts
-```
-
-### Run Encryption Audit
-
-```bash
-python main.py audit
-```
-
-### Verify File Integrity
-
-```bash
-python main.py integrity /path/to/file <expected_sha256_hash>
-```
-
-## Architecture
-
-```
-secure-file-transfer-monitor/
-├── models/
-│   ├── __init__.py
-│   └── security_event.py   # Canonical SecurityEvent data model & validation
-├── core/
-│   ├── __init__.py
-│   ├── event_bus.py        # In-process pub/sub EventBus
-│   └── event_normalizer.py # Telemetry normalization layer
-├── config.py               # Configuration management
-├── database.py             # SQLite database layer (transfers, alerts, security_events)
-├── logger.py               # Structured JSON logging
-├── fs_monitor.py           # Real-time local filesystem monitor
-├── sftp_monitor.py         # SFTP/SSH listener (simulation mode)
-├── ftp_monitor.py          # FTP/FTPS listener (simulation mode)
-├── https_monitor.py        # HTTPS/TLS listener (simulation mode)
-├── encryption_auditor.py   # Certificate & cipher auditing
-├── access_logger.py        # Access control logging
-├── integrity_checker.py    # File hash verification
-├── alert_engine.py         # Real-time alert detection & rule evaluation
-├── report_generator.py     # Markdown security audit report generator
-├── cli_dashboard.py        # Terminal dashboard
-├── main.py                 # Application entry point & orchestration
-├── requirements.txt        # Python dependencies
-├── .env.example            # Configuration template
-└── README.md               # Documentation
-```
-
-## Database Schema
-
-The system uses SQLite with the following tables:
-
-- **security_events**: Canonical normalized security events (SFTM v0.2 unified architecture)
-- **transfers**: File transfer records
-- **alerts**: Security alerts
-- **access_logs**: Access audit trail
-- **encryption_audits**: Encryption validation records
-
-## Alert Severities
-
-| Level | Description |
-|-------|-------------|
-| `low` | Informational anomalies (large files, unusual times) |
-| `medium` | Notable events (rapid transfers) |
-| `high` | Security concerns (failed auth, permission denied) |
-| `critical` | Critical issues (integrity failure, malware) |
-
-## Log Files
-
-- `logs/sftm.log` - All structured JSON logs
-- `logs/errors.log` - Error-level and above
-
-## API Usage
-
-```python
-from config import Config
-from database import Database
-from integrity_checker import IntegrityChecker
-
-config = Config.load()
-db = Database(config.database.path)
-checker = IntegrityChecker(config, db, logger)
-
-# Verify file integrity
-verified, error = checker.verify_integrity("file.txt", "expected_hash")
-```
-
-
-## Workflow & Architecture
-
-### Practical Workflow
-1. **Monitor File System**: Detect copy, move, delete, and modification events.
-2. **Classify Event**: Identify whether the event involves sensitive or normal files.
-3. **Integrity Hashing**: Compute hash before and after transfer.
-4. **Authorization Check**: Validate whether the event is allowed or suspicious.
-5. **Logging & Alerting**: Record event details and trigger alerts if necessary.
-6. **Final Reporting**: Provide a comprehensive audit log and summary report.
-
-### Visual Flow
-```mermaid
-graph TD
-    START((START)) --> Monitor[Monitor File System Events]
-    Monitor --> Sensitive{Is File Sensitive?}
-    Sensitive -- Yes --> Check[Run Hash & Authorization Check]
-    Sensitive -- No --> Log[Log Event]
-    Check --> Authorized{Is Movement Authorized?}
-    Authorized -- Yes --> Log
-    Authorized -- No --> Alert[Generate Alert + Log]
-    Log --> Report[Create Final Audit Report]
-    Alert --> Report
-    Report --> END((END))
-```
-
-## License
-
-MIT
+1. **Deterministic Canonical Serialization**: Security events are encoded using strict, deterministic JSON serialization ensuring identical SHA-256 digests across platforms.
+2. **Cryptographic Tamper-Evidence**: Evidence chains link events cryptographically: $H_n = \text{SHA256}(H_{n-1} \parallel \text{Event}_n)$. Any retroactive modification or record deletion immediately breaks the chain.
+3. **Resilient Quarantine**: Hostile or corrupt event payloads are isolated to `DeadLetterStore` without disrupting operational worker threads.
+4. **Zero Telemetry Loss**: Pipeline loss monitor enforces $0.00\%$ loss across Ingest $\rightarrow$ Normalize $\rightarrow$ Persist $\rightarrow$ Detect $\rightarrow$ Correlate.

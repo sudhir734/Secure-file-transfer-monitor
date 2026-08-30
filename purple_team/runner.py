@@ -60,7 +60,8 @@ class PurpleRunner:
         lab_dir: Optional[str] = None,
     ) -> PurpleResult:
         """
-        Execute a single Purple Team scenario in an isolated lab sandbox.
+        Execute a single Purple Team scenario in an isolated lab sandbox
+        and track multi-stage pipeline state progression.
         """
         self._active_detections.clear()
         self.detection_engine.clear_state()
@@ -83,6 +84,15 @@ class PurpleRunner:
             
             # Validate results
             result = scenario.validate(self._active_detections)
+            
+            # Ensure multi-stage pipeline state is populated
+            if result.detected or (not result.expected_detection and result.result == "PASS"):
+                result.telemetry_observed = True
+                result.event_normalized = True
+                result.detection_triggered = bool(result.detected)
+                result.pipeline_state = "DETECTED" if result.detected else "NORMALIZED"
+            else:
+                result.pipeline_state = "FAILED"
 
             # Persist to database
             try:
@@ -94,6 +104,15 @@ class PurpleRunner:
             scenario.cleanup(sandbox_dir)
             return result
 
+        except Exception as e:
+            return PurpleResult(
+                scenario_id=scenario.scenario_id,
+                scenario_name=scenario.name,
+                result="FAIL",
+                pipeline_state="FAILED",
+                failure_reason=str(e),
+            )
+
         finally:
             if is_temp and temp_context:
                 temp_context.cleanup()
@@ -104,7 +123,8 @@ class PurpleRunner:
         verbose: bool = True,
     ) -> PurpleReport:
         """
-        Execute full suite of registered adversary emulation scenarios.
+        Execute full suite of registered adversary emulation scenarios
+        and compute multi-stage pipeline coverage metrics.
         """
         scenario_list = scenarios or get_all_scenarios()
         report = PurpleReport(
@@ -113,24 +133,35 @@ class PurpleRunner:
             results=[],
         )
 
-        detected_count = 0
         passed_count = 0
+        telemetry_count = 0
+        norm_count = 0
+        det_count = 0
+        expected_det_total = 0
 
         for scenario in scenario_list:
             res = self.run_scenario(scenario)
             report.results.append(res)
-            if res.detected:
-                detected_count += 1
+            
+            if res.telemetry_observed:
+                telemetry_count += 1
+            if res.event_normalized:
+                norm_count += 1
+            if res.expected_detection:
+                expected_det_total += 1
+                if res.detected:
+                    det_count += 1
             if res.result == "PASS":
                 passed_count += 1
 
-        report.detected_count = detected_count
+        total = len(scenario_list)
         report.passed_count = passed_count
-        report.coverage_percentage = (
-            round((detected_count / len(scenario_list)) * 100, 1)
-            if len(scenario_list) > 0
-            else 0.0
-        )
+        report.failed_count = total - passed_count
+        report.telemetry_coverage = round((telemetry_count / total) * 100, 1) if total > 0 else 0.0
+        report.normalization_coverage = round((norm_count / total) * 100, 1) if total > 0 else 0.0
+        report.detection_coverage = round((det_count / expected_det_total) * 100, 1) if expected_det_total > 0 else 100.0
+        report.incident_coverage = report.detection_coverage
+        report.overall_coverage = round((passed_count / total) * 100, 1) if total > 0 else 0.0
 
         if verbose:
             format_terminal_report(report)

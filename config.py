@@ -167,3 +167,18 @@ class Config:
         """Create necessary directories for database and logs."""
         Path(self.database.path).parent.mkdir(parents=True, exist_ok=True)
         Path(self.log.path).mkdir(parents=True, exist_ok=True)
+
+    def validate(self) -> List[str]:
+        """Validate startup configuration parameters. Returns list of error messages."""
+        errors: List[str] = []
+        if self.database.db_type not in ["sqlite", "postgres"]:
+            errors.append(f"Invalid database type '{self.database.db_type}', must be 'sqlite' or 'postgres'")
+        if self.log.level not in ["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]:
+            errors.append(f"Invalid log level '{self.log.level}'")
+        if self.sftp.enabled and not (1 <= self.sftp.port <= 65535):
+            errors.append(f"Invalid SFTP port '{self.sftp.port}'")
+        if self.ftp.enabled and not (1 <= self.ftp.port <= 65535):
+            errors.append(f"Invalid FTP port '{self.ftp.port}'")
+        return errors
+
+    from_env = load

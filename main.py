@@ -336,15 +336,19 @@ Examples:
   %(prog)s incident ID    Show forensic incident timeline
   %(prog)s mitre          Show MITRE ATT&CK matrix coverage
   %(prog)s purple         Run Purple Team detection validation
-  %(prog)s report         Generate security audit report
-  %(prog)s report --incident ID  Generate incident forensic report
+  %(prog)s demo           Run 8-step live reproducible demonstration
+  %(prog)s emulate        Run Phase 22 Adversary Emulation Lab & Coverage Matrix
+  %(prog)s health         Run Phase 23 Telemetry Health & Pipeline Loss Verification
+  %(prog)s tamper-check   Verify SHA-256 integrity baseline of rules and config
+  %(prog)s benchmark      Run Phase 24 Throughput, Latency & Capacity Benchmark
+  %(prog)s purple-lab     Run Phase 25 Full 10-Step Purple Team Defense Lifecycle
         """,
     )
 
     parser.add_argument(
         "command",
         nargs="?",
-        choices=["start", "dashboard", "status", "alerts", "audit", "integrity", "config", "report", "purple", "incidents", "incident", "mitre", "api"],
+        choices=["start", "dashboard", "status", "alerts", "audit", "integrity", "config", "report", "purple", "incidents", "incident", "mitre", "api", "demo", "regression", "emulate", "health", "tamper-check", "benchmark", "purple-lab"],
         help="Command to run",
     )
     parser.add_argument(
@@ -493,6 +497,54 @@ def main() -> None:
         port = int(getattr(args, "port", 8080) or 8080)
         server = SftmApiServer(config, app.db, port=port)
         server.start(blocking=True)
+    elif command == "demo":
+        from core.demo_orchestrator import SftmDemoOrchestrator
+        orchestrator = SftmDemoOrchestrator(config)
+        orchestrator.run_live_demo()
+    elif command == "regression":
+        from core.regression_runner import DetectionRegressionRunner, DetectionTestCase, TestCaseType
+        from tests.test_phase16_detection_regression import TestPhase16DetectionRegression
+        import unittest
+        suite = unittest.TestLoader().loadTestsFromTestCase(TestPhase16DetectionRegression)
+        unittest.TextTestRunner(verbosity=2).run(suite)
+    elif command == "emulate":
+        from core.emulation_lab import AdversaryEmulationLab
+        lab = AdversaryEmulationLab(config, app.db, app.logger)
+        print("\n[+] Executing SFTM Adversary Emulation Scenarios (SCN-001 - SCN-008)...")
+        results = lab.run_all_scenarios()
+        print(lab.generate_coverage_matrix_markdown(results))
+    elif command == "health":
+        from core.health_monitor import TelemetryHealthMonitor
+        monitor = TelemetryHealthMonitor()
+        # Report collector and pipeline status
+        report = monitor.get_system_health_report()
+        import json
+        print(json.dumps(report, indent=2))
+    elif command == "tamper-check":
+        from core.tamper_detector import ArtifactIntegrityGuard
+        guard = ArtifactIntegrityGuard(app.logger)
+        guard.register_default_baselines()
+        report = guard.verify_integrity()
+        print(f"\n[+] Cryptographic Integrity Check: {'VALID [PASS]' if report.is_valid else 'TAMPERED [FAIL]'}")
+        print(f"    Verified files: {report.verified_files_count}")
+        if report.tampered_files:
+            print(f"    Tampered files: {report.tampered_files}")
+        if report.missing_files:
+            print(f"    Missing files: {report.missing_files}")
+    elif command == "benchmark":
+        from core.benchmark_runner import BenchmarkRunner, WorkloadType
+        runner = BenchmarkRunner(config, app.db, app.logger)
+        print("\n[+] Running SFTM Performance & Latency Benchmark (500 events)...")
+        res = runner.run_benchmark(WorkloadType.MIXED, total_events=500, target_rate_eps=250)
+        import json
+        print(json.dumps(res.to_dict(), indent=2))
+    elif command == "purple-lab":
+        from core.purple_lab_environment import PurpleTeamLabEnvironment
+        env = PurpleTeamLabEnvironment(config, app.db, app.logger)
+        print("\n[+] Executing SFTM 10-Step Master Purple Team Defense Lifecycle...")
+        rep = env.run_full_lifecycle(verbose=True)
+        print(f"\n[+] Lifecycle Execution Complete: {rep.steps_passed}/{rep.total_steps_executed} steps passed.")
+        print(f"    Empirical MITRE ATT&CK Coverage: {rep.detection_coverage_pct}%")
 
 
 if __name__ == "__main__":

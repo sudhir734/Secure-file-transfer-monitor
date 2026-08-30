@@ -44,11 +44,13 @@ class EncryptionAuditor:
         config: Config,
         db: Database,
         logger: StructuredLogger,
+        event_bus: Optional[Any] = None,
         on_alert: Optional[Callable] = None,
     ):
         self.config = config
         self.db = db
         self.logger = logger
+        self.event_bus = event_bus
         self.on_alert = on_alert
 
     def audit_connection(
@@ -209,6 +211,17 @@ class EncryptionAuditor:
             "protocol": audit_result["protocol"],
             "host": audit_result.get("host"),
         }
+
+        # Normalize and publish canonical SecurityEvent
+        from core.event_normalizer import EventNormalizer
+        try:
+            sec_event = EventNormalizer.normalize_encryption_event(audit_result)
+            sec_event.validate(strict=False)
+            self.db.add_security_event(sec_event)
+            if self.event_bus:
+                self.event_bus.publish(sec_event)
+        except Exception as e:
+            self.logger.error(f"Error normalizing encryption SecurityEvent: {e}")
 
         self.db.add_alert(alert_data)
         self.logger.log_alert(
